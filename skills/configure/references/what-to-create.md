@@ -16,7 +16,7 @@ the one signal that settles it.
 | Reference material Claude should have only when a file type is in play | **Skill with `paths:`** or **`.claude/rules/<x>.md` with `paths:`** | "when working on Go", "for Svelte files" | root CLAUDE.md |
 | A procedure Claude must never start on its own | **Skill with `disable-model-invocation: true`** | a charge, a push, a customer-facing send | trusting the description |
 | Work that reads many files and should return only a summary | **Subagent** (`context: fork` skill for a one-off) | context isolation | a skill in the main window |
-| A worker whose tools, hooks, or model must differ from the session's | **Subagent with `tools` / `disallowedTools` / `hooks` / `model`** | a read-only reviewer, a builder that can't push | a skill (skills can drop tools but not add hooks scoped to a worker) |
+| A worker whose tools, hooks, or model must differ from the session's | **Subagent with `tools` / `disallowedTools` / `hooks` / `model`** | a read-only reviewer, a builder that can't push | a skill (a skill's `hooks:` stay registered for the rest of the session; a subagent's end with the agent) |
 | Many independent tasks, fanned out and cross-checked | **Workflow** (`ultracode`, `.claude/workflows/`) | tens of agents, a script you can rerun | nested subagents by hand |
 | An external system: DB, browser, SaaS | **MCP server** | data or actions outside the repo | a Bash wrapper script |
 | Instructions at system-prompt level for a headless run | **`--append-system-prompt`** | `-p` in CI | CLAUDE.md (a user message) |
