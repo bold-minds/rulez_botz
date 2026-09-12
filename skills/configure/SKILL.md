@@ -51,8 +51,10 @@ the other scope if it is present:
 - `.claude/settings.json` and `settings.local.json`: `permissions.deny/ask` (rung: deny),
   `hooks` (rung: hook), `enabledPlugins`.
 - Existing gate: `scripts/gate.sh`, `Makefile` targets named `check|lint|test|gate|verify`,
-  `lefthook.yml` / `.pre-commit-config.yaml` / `.husky`, CI workflow jobs. These are the gate
-  command candidates; never invent a gate when one exists.
+  `lefthook.yml` / `.pre-commit-config.yaml` / `.husky`, CI workflow jobs. These are gate
+  candidates, not the answer: the user decides in step 3 whether each is kept, replaced by the
+  catalog default, or dropped. What exists in a repo is evidence of what someone did, not of
+  what is right.
 - Linters already configured: `.golangci.yml`, `eslint.config.*`, `.prettierrc*`, `biome.json`,
   `ruff.toml`/`pyproject.toml [tool.ruff]`, `tsconfig.json`. A check is only offered if its
   config or binary is present; a check that would run against nothing is not offered.
@@ -79,9 +81,12 @@ One `AskUserQuestion` round (multi-select where sensible), nothing more:
 3. Which prose rules from the audit to promote, and to which rung. Offer only rules that can be
    expressed as a `refuse` regex, a `paths` glob, a Bash pattern, or a check command. A rule that
    cannot be checked mechanically stays prose and is said so.
-4. The gate: the detected command, its env (e.g. `GATE_BASE=origin/main` for delta mode), and
-   whether it runs on Stop, on TaskCompleted, or both. Never propose thresholds; the gate's own
-   thresholds are the repo's business.
+4. The gate and every existing check found in the audit: **keep**, **replace** with the
+   catalog default for that language, or **drop**. Default to keep only when the user has said
+   the repo's practice is sound; otherwise show the catalog default beside the existing one
+   and let them choose. For a kept gate: its env (e.g. `GATE_BASE=origin/main` for delta mode)
+   and whether it runs on Stop, on TaskCompleted, or both. Never propose thresholds; whoever
+   owns the gate owns those.
 
 If the user has already given all of this in the prompt, skip the question.
 
@@ -145,5 +150,7 @@ summary.
 - Never add a threshold (coverage %, mutation %) the user did not rule on; the gate owns those.
 - One config file, one script, readable in five minutes. If a rule needs more machinery than a
   regex or a command, it does not belong in enforce.json; propose a dedicated hook and stop.
-- The repo's existing gate is the gate. Do not wrap it, rename it, or add a second one.
+- One gate. If the user keeps the repo's, do not wrap it, rename it, or add a second one; if
+  they replace it, the replacement is a command they can run by hand from the catalog, not a
+  script this skill invents.
 - Do not touch `~/.claude` when the scope is `project`, or the repo when the scope is `user`.
