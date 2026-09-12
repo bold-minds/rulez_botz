@@ -167,4 +167,15 @@ summary.
 - One gate. If the user keeps the repo's, do not wrap it, rename it, or add a second one; if
   they replace it, the replacement is a command they can run by hand from the catalog, not a
   script this skill invents.
+- **Replacing a standard on code that does not meet it is two jobs, and this skill does one.**
+  New code is held to the new standard at once: `refuse` judges added lines, `post` checks the
+  touched file, and the gate runs in delta mode (`GATE_BASE=<base ref>`,
+  `golangci-lint --new-from-rev <base>`), so an edit is red only for what it adds or touches.
+  The old code is not enforced against; it is brought up to the standard later, under
+  behavioural tests written around what exists first (black box, through the public surface,
+  one scenario each) so the refactor can be shown to change nothing observable. Write the
+  delta-mode config; record in the coverage table that existing code is "held by
+  characterization tests, not yet by the standard"; and hand the test-writing to the coding
+  pipeline. Never configure absolute mode on a repo with a backlog: every edit would be red for
+  someone else's code, and "gate green" would stop meaning anything.
 - Do not touch `~/.claude` when the scope is `project`, or the repo when the scope is `user`.
