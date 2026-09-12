@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0 — 2026-09-12
+
+- Renamed: plugin `rules`, config `.claude/rules.json`, script `hooks/rules.py`, trust file
+  `rules-trusted.json`, env `CLAUDE_RULES_DEBUG`.
+- Four user-invoked commands replace the one `configure` skill: `/rules:audit-repo` (first
+  run, or `report-only`), `/rules:add-rule "<rule>"` (one rule at a time), `/rules:enable`
+  (read commands aloud, trust the hash, self-test), `/rules:disable` (every hook a no-op for
+  this config on this machine; file untouched). None runs on its own.
+- `rules.py enable` replaces `trust`; `rules.py disable` added. Six new assertions (82 total);
+  disable and enable proven.
+- Project resolution: the nearest directory holding `.claude/rules.json` between the event's
+  cwd and the git top level, so a project inside a larger git repo (a home directory under
+  git, a monorepo folder) keeps its own config. Found by the eval: its sandbox home is a git
+  repo, and the plugin had resolved to it and found nothing. One assertion added (83).
+- References moved to the plugin root: `references/{ladder,what-to-create,rules-json}.md`,
+  `references/languages/`.
+
 ## 0.1.0 — 2026-09-12
 
 - Hooks: `pre-edit` (PreToolUse Edit|Write), `pre-bash` (PreToolUse Bash), `post-edit`

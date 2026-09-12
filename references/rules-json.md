@@ -1,6 +1,6 @@
-# enforce.json
+# rules.json
 
-Read by `hooks/enforce.py` from `<project>/.claude/enforce.json`, else `~/.claude/enforce.json`.
+Read by `hooks/rules.py` from `<project>/.claude/rules.json`, else `~/.claude/rules.json`.
 The first one found is the whole config; they do not merge. Absent both, every hook is a no-op.
 The project is the `cwd` the hook event carries (so a worktree session is judged in the
 worktree), else `CLAUDE_PROJECT_DIR`. Rules apply only to files under the project: a write to
@@ -73,13 +73,15 @@ gate exits 2 with the same excerpt on stderr and the task stays open. `TaskCompl
 every task Claude marks done, including small checklist items; if the gate is slow, set
 `"on": ["stop"]`.
 
-A project config's `post` and `gate` commands run only after `enforce.py trust` has recorded
-the file's hash in `<config home>/enforce-trusted.json`; until then they are skipped with a
+A project config's `post` and `gate` commands run only after `rules.py enable` has recorded
+the file's hash in `<config home>/rules-trusted.json`; until then they are skipped with a
+notice. `rules.py disable` marks the config off on this machine (every hook a no-op, the file
+untouched) and `enable` turns it back on. Until enabled they are skipped with a
 notice and the refuse rules still apply. A user-scope config is trusted as is.
 
 A config that cannot be read (bad JSON, a bad regex, a rule missing `reason`) fails **closed**:
 `pre-edit`, `pre-bash` and `gate` exit 2 with the error, `post-edit` reports it beside the tool
-result. A typo in `enforce.json` blocks edits until it is fixed; it never silently allows them.
+result. A typo in `rules.json` blocks edits until it is fixed; it never silently allows them.
 
 `timeout` is capped at 3500 s (the hook's own budget is 3600 s; a hook that reaches its budget
 is cancelled and renders no decision, which would read as green).
@@ -145,6 +147,6 @@ When the skill mirrors a language's globs into a `rules/<lang>.md` `paths:` fiel
 | gate stop | top-level `decision: "block"` + reason; Claude continues |
 | gate task | exit 2, reason on stderr; the task stays open |
 
-Set `CLAUDE_ENFORCE_DEBUG=/path/to/log` to append one line per event. Linux and macOS only:
+Set `CLAUDE_RULES_DEBUG=/path/to/log` to append one line per event. Linux and macOS only:
 paths are compared with `/`, the Bash hook does not fire for the PowerShell tool, and `python3`
 must be on PATH.

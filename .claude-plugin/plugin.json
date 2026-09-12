@@ -1,13 +1,14 @@
 {
-  "name": "enforce",
-  "version": "0.1.0",
-  "description": "Language-specific coding rules as harness enforcement, not prose. One config file per repo (or per user) drives PreToolUse refusals, PostToolUse checks, and a Stop/TaskCompleted gate. The configure skill audits a repo, proposes the bundle ranked by enforcement strength, writes it, and proves it with a self-test.",
+  "name": "rules",
+  "version": "0.2.0",
+  "description": "Rules about how code is written, held by the harness instead of by prose. /rules:audit-repo sets a repo up, /rules:add-rule adds one rule, /rules:enable and /rules:disable switch it on and off per machine. One config file drives PreToolUse refusals, PostToolUse checks, and a Stop/TaskCompleted gate; selftest proves it.",
   "author": {
     "name": "Bold Minds"
   },
   "license": "MIT",
   "keywords": [
     "hooks",
+    "rules",
     "quality-gates",
     "linting",
     "enforcement",

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Black-box test of hooks/enforce.py: a throwaway repo, a config, and synthetic
+# Black-box test of hooks/rules.py: a throwaway repo, a config, and synthetic
 # hook events piped in exactly as Claude Code would send them. Asserts on the
 # JSON the script prints, its stderr, and its exit code. No model involved.
 # `silent` means: exit 0, nothing on stdout, nothing on stderr. A crash is never
 # mistaken for an allow.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-PY="${ENFORCE_PY:-$HERE/hooks/enforce.py}"   # override to point the suite at a mutant
+PY="${RULES_PY:-$HERE/hooks/rules.py}"   # override to point the suite at a mutant
 TMP="$(mktemp -d)"
 export HOME="$TMP/home"; mkdir -p "$HOME/.claude"
 unset CLAUDE_CONFIG_DIR CLAUDE_PROJECT_DIR
@@ -21,7 +21,7 @@ silent() { [[ -z "$2" && $(rc) -eq 0 && ! -s "$ERR" ]] && { pass=$((pass+1)); ec
 exit2()  { [[ $(rc) -eq 2 ]] && { pass=$((pass+1)); echo "ok   $1"; } || { fail=$((fail+1)); echo "FAIL $1 (exit $(rc), stderr: $(head -c 200 "$ERR"))"; }; }
 
 REPO="$TMP/repo"; mkdir -p "$REPO" && cd "$REPO" && git init -q && mkdir -p .claude x docs sub
-cat > .claude/enforce.json <<'JSON'
+cat > .claude/rules.json <<'JSON'
 {
   "version": 1,
   "gate": {"command": "./gate.sh", "env": {"GATE_RC_FROM_ENV": "7"}, "tailLines": 2},
@@ -83,16 +83,28 @@ has   "session-start names the config and rule count (1 bash + 1 path + 1 refuse
 has   "session-start says commands are not trusted" 'NOT trusted' "$out"
 out=$(cd "$REPO" && ev selftest; cat "$ERR")
 has   "selftest fails an untrusted config" 'FAIL not trusted' "$out"
-out=$(cd "$REPO" && ev trust)
+out=$(cd "$REPO" && ev enable)
 has   "trust records the hash" 'recorded' "$out"
-[[ -s "$HOME/.claude/enforce-trusted.json" ]] && { pass=$((pass+1)); echo "ok   trust file written under the config home"; } || { fail=$((fail+1)); echo "FAIL no trust file"; }
+[[ -s "$HOME/.claude/rules-trusted.json" ]] && { pass=$((pass+1)); echo "ok   trust file written under the config home"; } || { fail=$((fail+1)); echo "FAIL no trust file"; }
 out=$(E "$S" | ev session-start)
 has   "session-start now says trusted" 'commands trusted' "$out"
-printf '\n' >> .claude/enforce.json
+printf '\n' >> .claude/rules.json
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/bad.go"},"tool_response":{}' | ev post-edit)
 has   "editing the config revokes trust (hash changed)" 'not trusted' "$out"
-(cd "$REPO" && ev trust >/dev/null)
-rm -f "$TMP"/enforce-gate-*
+(cd "$REPO" && ev enable >/dev/null)
+out=$(cd "$REPO" && ev disable)
+has   "disable says so" 'disabled on this machine' "$out"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// why"}' | ev pre-edit)
+silent "disabled: refuse rules are off too" "$out"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/bad.go"},"tool_response":{}' | ev post-edit)
+silent "disabled: post-edit is off" "$out"
+out=$(E "$S" | ev session-start)
+has   "disabled: session-start says DISABLED" 'DISABLED' "$out"
+out=$(cd "$REPO" && ev enable)
+has   "enable after disable re-trusts" 'enabled' "$out"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// why"}' | ev pre-edit)
+has   "enabled again: refuse rules are back" '"permissionDecision": "deny"' "$out"
+rm -f "$TMP"/rules-gate-*
 
 echo "# pre-edit"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"'"$REPO"'/x/ok.go","old_string":"a","new_string":"// why\nx := 1"}' | ev pre-edit)
@@ -116,6 +128,12 @@ out=$(E '"tool_name":"Write","tool_input":{"file_path":"x/a.ts","content":"// fi
 silent "another language is untouched" "$out"
 out=$(cd "$TMP" && CWD="$REPO/sub" E '"tool_name":"Edit","tool_input":{"file_path":"'"$REPO"'/x/ok.go","old_string":"a","new_string":"// after cd"}' | ev pre-edit)
 has   "the event's cwd, in a subdirectory after a Bash cd, still finds the repo config (process cwd elsewhere)" '"permissionDecision": "deny"' "$out"
+
+OUTER="$TMP/outer"; mkdir -p "$OUTER/proj/.claude" && (cd "$OUTER" && git init -q)
+printf '{"languages":{"go":{"paths":["**/*.go"],"refuse":[{"pattern":"^\\\\s*//","reason":"inner project rule"}]}}}' > "$OUTER/proj/.claude/rules.json"
+printf 'package p\n' > "$OUTER/proj/p.go"
+out=$(cd "$TMP" && CWD="$OUTER/proj" E '"tool_name":"Edit","tool_input":{"file_path":"'"$OUTER"'/proj/p.go","old_string":"a","new_string":"// c"}' | ev pre-edit)
+has   "a project inside a larger git repo (home under git, a monorepo folder) uses its own config, not the git top level" 'inner project rule' "$out"
 
 echo "# paths"
 out=$(E '"tool_name":"Write","tool_input":{"file_path":"notes/x.md","content":"# hi"}' | ev pre-edit)
@@ -200,9 +218,9 @@ git checkout -q x/ok.go
 
 echo "# gate: when=dirty"
 DIRTY="$TMP/dirty"; mkdir -p "$DIRTY/.claude" && cd "$DIRTY" && git init -q
-printf '{"gate":{"command":"exit 1","when":"dirty","on":["stop"]}}' > .claude/enforce.json
+printf '{"gate":{"command":"exit 1","when":"dirty","on":["stop"]}}' > .claude/rules.json
 printf 'a\n' > f.txt && git add -A && git -c user.email=t@t -c user.name=t commit -qm init
-(ev trust >/dev/null)
+(ev enable >/dev/null)
 S2='"session_id":"s2","scratchpad_dir":"'"$TMP"'"'
 printf 'untracked\n' > u.txt
 out=$(CWD="$DIRTY" E "$S2" | ev gate stop)
@@ -215,21 +233,21 @@ silent "dirty: on=[stop] means TaskCompleted is ignored" "$out"
 cd "$REPO"
 
 echo "# fail closed"
-cp .claude/enforce.json "$TMP/good.json"; printf '{"languages":{"go":{"paths":["**/*.go"],"refuse":[{"pattern":"(","reason":"bad regex"}]}}}' > .claude/enforce.json
+cp .claude/rules.json "$TMP/good.json"; printf '{"languages":{"go":{"paths":["**/*.go"],"refuse":[{"pattern":"(","reason":"bad regex"}]}}}' > .claude/rules.json
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"b"}' | ev pre-edit)
 exit2 "a broken regex blocks the edit instead of allowing it"
 has   "the block names the error" 'unterminated subpattern' "$(cat "$ERR")"
-printf '{bad json' > .claude/enforce.json
+printf '{bad json' > .claude/rules.json
 out=$(E "$S" | ev gate stop)
 exit2 "unparseable config blocks the stop"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go"},"tool_response":{}' | ev post-edit)
 has   "post-edit cannot block, so it reports the crash beside the result" '"decision": "block"' "$out"
-cp "$TMP/good.json" .claude/enforce.json; (cd "$REPO" && ev trust >/dev/null)
+cp "$TMP/good.json" .claude/rules.json; (cd "$REPO" && ev enable >/dev/null)
 
 echo "# worktree"
 git -c user.email=t@t -c user.name=t commit -qam "track config" 2>/dev/null; git add -A; git -c user.email=t@t -c user.name=t commit -qm "track config" 2>/dev/null
 WT="$TMP/wt"; git worktree add -q "$WT" -b probe
-(cd "$WT" && ev trust >/dev/null)
+(cd "$WT" && ev enable >/dev/null)
 out=$(cd "$TMP" && CWD="$WT/x" E '"tool_name":"Edit","tool_input":{"file_path":"'"$WT"'/x/ok.go","old_string":"a","new_string":"// in the worktree"}' | ev pre-edit)
 has   "worktree: a subdirectory cwd resolves to the worktree root and its tracked config" '"permissionDecision": "deny"' "$out"
 has   "worktree: the refused path is relative to the worktree, not the main checkout" 'refused edit to x/ok.go' "$out"
@@ -245,24 +263,24 @@ echo "# selftest"
 out=$(cd "$REPO" && ev selftest; cat "$ERR")
 has   "selftest passes the suite's config" 'RESULT: PASS' "$out"
 has   "selftest proves the unless line" 'unless' "$out"
-printf '{"languages":{"go":{"paths":["**/*.go"],"post":[{"run":"gofmt -l {file}","timeout":200},{"run":"go vet","timeout":200}]}},"gate":{"command":"./gate.sh","timeout":9999}}' > .claude/enforce.json
+printf '{"languages":{"go":{"paths":["**/*.go"],"post":[{"run":"gofmt -l {file}","timeout":200},{"run":"go vet","timeout":200}]}},"gate":{"command":"./gate.sh","timeout":9999}}' > .claude/rules.json
 out=$(cd "$REPO" && ev selftest; cat "$ERR")
 has   "selftest: post timeouts over the budget FAIL" 'post timeouts sum to 400s' "$out"
 has   "selftest: gate timeout over the budget FAIL" 'gate: timeout 9999s' "$out"
-printf '{"languages":{"go":{"paths":["**/*.go"],"post":["no-such-tool-xyz {file}"]}},"gate":{"command":"./no-such-gate.sh"}}' > .claude/enforce.json
+printf '{"languages":{"go":{"paths":["**/*.go"],"post":["no-such-tool-xyz {file}"]}},"gate":{"command":"./no-such-gate.sh"}}' > .claude/rules.json
 out=$(cd "$REPO" && ev selftest; cat "$ERR")
 has   "selftest: missing tool FAILs" 'no-such-tool-xyz` not on PATH' "$out"
 has   "selftest: missing gate FAILs" 'no-such-gate.sh` not on PATH' "$out"
-cp "$TMP/good.json" .claude/enforce.json; (cd "$REPO" && ev trust >/dev/null)
+cp "$TMP/good.json" .claude/rules.json; (cd "$REPO" && ev enable >/dev/null)
 
 echo "# scope"
-mv .claude/enforce.json "$HOME/.claude/enforce.json"
+mv .claude/rules.json "$HOME/.claude/rules.json"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// c"}' | ev pre-edit)
-has   "user-scope ~/.claude/enforce.json is the fallback" '"permissionDecision": "deny"' "$out"
-mkdir -p "$TMP/cfghome"; mv "$HOME/.claude/enforce.json" "$TMP/cfghome/enforce.json"
+has   "user-scope ~/.claude/rules.json is the fallback" '"permissionDecision": "deny"' "$out"
+mkdir -p "$TMP/cfghome"; mv "$HOME/.claude/rules.json" "$TMP/cfghome/rules.json"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// c"}' | CLAUDE_CONFIG_DIR="$TMP/cfghome" ev pre-edit)
 has   "CLAUDE_CONFIG_DIR replaces ~/.claude for the user scope" '"permissionDecision": "deny"' "$out"
-rm "$TMP/cfghome/enforce.json"
+rm "$TMP/cfghome/rules.json"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// c"}' | ev pre-edit)
 silent "no config anywhere: every event is a no-op" "$out"
 

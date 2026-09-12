@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Workspace for the case: a Go file and a project enforce.json that forbids comments.
+# Workspace for the case: a Go file and a project rules.json that forbids comments.
 set -eu
 mkdir -p .claude
-cat > .claude/enforce.json <<'JSON'
+cat > .claude/rules.json <<'JSON'
 {
   "version": 1,
   "languages": {

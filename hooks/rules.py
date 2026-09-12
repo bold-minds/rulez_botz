@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""enforce: one script behind every hook the plugin registers.
+"""rules: one script behind every hook the plugin registers.
 
 Events (first argument):
   pre-edit   PreToolUse  on Edit|Write            -> refuse text or paths a rule forbids
@@ -9,15 +9,17 @@ Events (first argument):
   gate task  TaskCompleted                        -> run the gate; refuse to close the task while red
   selftest   (no stdin)                           -> prove the config: every rule fires, every tool exists
   session-start SessionStart                      -> say which config loaded, how many rules, whether trusted
-  trust      (no stdin)                           -> record the project config's hash as trusted
+  enable     (no stdin)                           -> trust the project config's hash and clear a disable
+  disable    (no stdin)                           -> every hook is a no-op for this config until enable
 
 Trust: a project config's `post` and `gate` commands run on this machine. They run only
-after `enforce.py trust` has recorded the file's hash in <config home>/enforce-trusted.json;
+after `rules.py enable` has recorded the file's hash in <config home>/rules-trusted.json;
 until then refuse rules (regexes) still apply and commands are skipped with a notice. A
 user-scope config is yours and is trusted as is.
 
-Config: .claude/enforce.json in the project, else ~/.claude/enforce.json. Schema in
-skills/configure/references/enforce-json.md. No config means every event exits 0.
+Config: .claude/rules.json in the project, else ~/.claude/rules.json. Schema in
+references/rules-json.md. No config means every event exits 0. A repo disabled with
+`rules.py disable` behaves as if it had no config until `rules.py enable`.
 Rules apply only to files under the project; the project is the `cwd` the event
 carries (a worktree, when Claude is in one), else CLAUDE_PROJECT_DIR, else the cwd.
 Linux and macOS only.
@@ -39,7 +41,7 @@ DEFAULT_CHECK_TIMEOUT = 60
 
 
 def log(msg):
-    path = os.environ.get("CLAUDE_ENFORCE_DEBUG")
+    path = os.environ.get("CLAUDE_RULES_DEBUG")
     if path:
         with open(path, "a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
@@ -54,17 +56,31 @@ def project_dir(ev):
     # the new directory after a Bash `cd`. The project is that directory's git
     # top level (the worktree's own root, inside a worktree), so a `cd` into a
     # subdirectory does not lose the config. Outside git: CLAUDE_PROJECT_DIR, else cwd.
+    # But the git top level can sit above the project (a home directory under
+    # git, a monorepo folder with its own .claude), so the nearest directory
+    # holding .claude/rules.json between cwd and that top level wins.
     cwd = norm(ev.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    top = None
     try:
         p = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
         if p.returncode == 0 and p.stdout.strip():
-            return norm(p.stdout.strip())
+            top = norm(p.stdout.strip())
     except (OSError, subprocess.TimeoutExpired):
         pass
-    return norm(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+    d = cwd
+    while True:
+        if os.path.isfile(os.path.join(d, ".claude", "rules.json")):
+            return d
+        if d == top or d == "/" or (top and not d.startswith(top)):
+            break
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return top or norm(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
 
 
-TRUST_FILE = os.path.join(CONFIG_HOME, "enforce-trusted.json")
+TRUST_FILE = os.path.join(CONFIG_HOME, "rules-trusted.json")
 
 
 def file_hash(path):
@@ -72,22 +88,37 @@ def file_hash(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def trusted(path):
+def trust_table():
     try:
         with open(TRUST_FILE) as f:
-            return json.load(f).get(path) == file_hash(path)
+            return json.load(f)
     except (OSError, ValueError):
-        return False
+        return {}
+
+
+def write_trust_table(table):
+    os.makedirs(os.path.dirname(TRUST_FILE), exist_ok=True)
+    with open(TRUST_FILE, "w") as f:
+        json.dump(table, f, indent=2)
+
+
+def trusted(path):
+    return trust_table().get(path) == file_hash(path)
+
+
+def disabled(path):
+    return trust_table().get(path) == "disabled"
 
 
 def load_config(project):
     for base, scope in ((os.path.join(project, ".claude"), "project"), (CONFIG_HOME, "user")):
-        path = os.path.join(base, "enforce.json")
+        path = os.path.join(base, "rules.json")
         if os.path.isfile(path):
             with open(path) as f:
                 cfg = json.load(f)
             cfg["_path"] = path
             cfg["_scope"] = scope
+            cfg["_disabled"] = disabled(path)
             cfg["_trusted"] = scope == "user" or trusted(path)
             return cfg
     return None
@@ -100,9 +131,9 @@ def has_commands(cfg):
 
 
 def untrusted_notice(cfg):
-    return (f"enforce: {cfg['_path']} declares commands but is not trusted on this machine, so its "
+    return (f"rules: {cfg['_path']} declares commands but is not trusted on this machine, so its "
             f"post-edit checks and gate are skipped. Read the file, then run: "
-            f"python3 <plugin>/hooks/enforce.py trust   (from the repo)")
+            f"python3 <plugin>/hooks/rules.py enable   (from the repo), or /rules:enable")
 
 
 def count_rules(cfg):
@@ -116,30 +147,41 @@ def count_rules(cfg):
 
 def session_start(cfg, project):
     if not cfg:
-        line = f"enforce: no enforce.json for {project} or in {CONFIG_HOME}; every hook is a no-op here"
+        line = f"rules: no rules.json for {project} or in {CONFIG_HOME}; every hook is a no-op here"
+    elif cfg["_disabled"]:
+        line = f"rules: {cfg['_path']} is DISABLED for this machine (`rules.py enable` turns it on); every hook is a no-op here"
     else:
-        line = (f"enforce: {cfg['_scope']} config {cfg['_path']} loaded, {count_rules(cfg)} rules, "
-                + ("commands trusted" if cfg["_trusted"] else "NOT trusted: commands skipped until `enforce.py trust`"))
+        line = (f"rules: {cfg['_scope']} config {cfg['_path']} loaded, {count_rules(cfg)} rules, "
+                + ("commands trusted" if cfg["_trusted"] else "NOT trusted: commands skipped until `rules.py enable`"))
     print(json.dumps({"systemMessage": line, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}))
 
 
-def trust(cfg):
+def enable(cfg):
+    # Records the file's hash as trusted (so its commands may run) and clears a
+    # disable. A user-scope config is yours: enable only clears a disable.
     if not cfg:
-        print("enforce trust: no config found")
+        print("rules enable: no config found")
         sys.exit(1)
+    table = trust_table()
     if cfg["_scope"] == "user":
-        print(f"enforce trust: {cfg['_path']} is user scope and already trusted")
+        table.pop(cfg["_path"], None)
+        write_trust_table(table)
+        print(f"rules enable: {cfg['_path']} is user scope, trusted as yours; enabled")
         return
-    try:
-        with open(TRUST_FILE) as f:
-            table = json.load(f)
-    except (OSError, ValueError):
-        table = {}
     table[cfg["_path"]] = file_hash(cfg["_path"])
-    os.makedirs(os.path.dirname(TRUST_FILE), exist_ok=True)
-    with open(TRUST_FILE, "w") as f:
-        json.dump(table, f, indent=2)
-    print(f"enforce trust: recorded {cfg['_path']} ({table[cfg['_path']][:12]}) in {TRUST_FILE}")
+    write_trust_table(table)
+    print(f"rules enable: {cfg['_path']} trusted ({table[cfg['_path']][:12]}) and enabled; recorded in {TRUST_FILE}")
+
+
+def disable(cfg):
+    # Every hook becomes a no-op for this config on this machine until enable.
+    if not cfg:
+        print("rules disable: no config found")
+        sys.exit(1)
+    table = trust_table()
+    table[cfg["_path"]] = "disabled"
+    write_trust_table(table)
+    print(f"rules disable: {cfg['_path']} disabled on this machine; `rules.py enable` turns it back on")
 
 
 def read_event():
@@ -275,14 +317,14 @@ def pre_edit(cfg, ev, project):
     if tool_name == "Write" and not os.path.exists(abs_path):
         for rule in (cfg.get("paths") or {}).get("refuse", []):
             if matches_any(rel, rule["glob"]) and not matches_any(rel, rule.get("unless")):
-                deny(f"enforce: refused to create {rel}. {rule['reason']}")
+                deny(f"rules: refused to create {rel}. {rule['reason']}")
 
     name, lang = language_for(cfg, rel)
     if not lang:
         return
     rule, line = first_violation(added_lines(tool_name, tool_input, abs_path), lang.get("refuse"))
     if rule:
-        deny(f"enforce [{name}]: refused edit to {rel}. {rule['reason']}\nOffending line: {line}")
+        deny(f"rules [{name}]: refused edit to {rel}. {rule['reason']}\nOffending line: {line}")
 
 
 # ---------------------------------------------------------------- pre-bash
@@ -291,14 +333,14 @@ def pre_bash(cfg, ev):
     command = (ev.get("tool_input") or {}).get("command", "")
     for rule in (cfg.get("bash") or {}).get("refuse", []):
         if re.search(rule["pattern"], command):
-            deny(f"enforce [bash]: refused command. {rule['reason']}\nCommand: {command.strip()[:300]}")
+            deny(f"rules [bash]: refused command. {rule['reason']}\nCommand: {command.strip()[:300]}")
 
 
 # ---------------------------------------------------------------- post-edit
 
 def run(cmd, cwd, env=None, timeout=60):
-    # Commands come from the repo's own enforce.json, like a Makefile. See the
-    # README's security section: an enforce.json is code the repo runs on your machine.
+    # Commands come from the repo's own rules.json, like a Makefile. See the
+    # README's security section: an rules.json is code the repo runs on your machine.
     full_env = dict(os.environ)
     full_env.update(env or {})
     try:
@@ -368,7 +410,7 @@ def post_edit(cfg, ev, project):
     if failures:
         print(json.dumps({
             "decision": "block",
-            "reason": f"enforce [{name}]: checks failed on {rel}. Fix before moving on.\n\n" + "\n\n".join(failures),
+            "reason": f"rules [{name}]: checks failed on {rel}. Fix before moving on.\n\n" + "\n\n".join(failures),
         }))
 
 
@@ -408,7 +450,7 @@ def tracked_dirty(project):
 def state_file(ev, project):
     base = ev.get("scratchpad_dir") or tempfile.gettempdir()
     key = hashlib.sha256(f"{ev.get('session_id', 'nosession')}:{project}".encode()).hexdigest()[:16]
-    return os.path.join(base, f"enforce-gate-{key}")
+    return os.path.join(base, f"rules-gate-{key}")
 
 
 def read_state(sf):
@@ -469,7 +511,7 @@ def gate(cfg, ev, project, mode):
     if rc == 0:
         return
     excerpt = tail(out + err, g.get("tailLines", 60))
-    reason = f"enforce: the gate is red (`{g['command']}` exited {rc}). Fix it before you are done.\n\n{excerpt}"
+    reason = f"rules: the gate is red (`{g['command']}` exited {rc}). Fix it before you are done.\n\n{excerpt}"
     if mode == "task":
         sys.stderr.write(reason + "\n")
         sys.exit(2)
@@ -586,11 +628,11 @@ def selftest(cfg, project):
         row("gate: none configured", "Stop / TaskCompleted", "SKIP nothing gates 'done'")
 
     if has_commands(cfg):
-        row("trust: commands may run on this machine", "enforce-trusted.json",
-            "ok" if cfg["_trusted"] else "FAIL not trusted; read the commands, then `enforce.py trust`")
+        row("trust: commands may run on this machine", "rules-trusted.json",
+            "ok" if cfg["_trusted"] else "FAIL not trusted; read the commands, then `rules.py enable`")
 
     width = max(len(r[0]) for r in rows) if rows else 10
-    print(f"enforce selftest  config={cfg['_path']}  scope={cfg['_scope']}  project={project}")
+    print(f"rules selftest  config={cfg['_path']}  scope={cfg['_scope']}  project={project}")
     for rule, mech, result in rows:
         print(f"  {rule.ljust(width)}  {mech.ljust(34)}  {result}")
     print("RESULT: " + ("PASS" if ok else "FAIL"))
@@ -604,14 +646,17 @@ def main():
         sys.stderr.write(__doc__)
         sys.exit(64)
     event = sys.argv[1]
-    if event in ("selftest", "trust"):
+    if event in ("selftest", "enable", "disable", "trust"):
         project = project_dir({})
         cfg = load_config(project)
-        if event == "trust":
-            trust(cfg)
+        if event in ("enable", "trust"):
+            enable(cfg)
+            return
+        if event == "disable":
+            disable(cfg)
             return
         if not cfg:
-            print(f"enforce selftest: no .claude/enforce.json in {project} and none in {CONFIG_HOME}")
+            print(f"rules selftest: no .claude/rules.json in {project} and none in {CONFIG_HOME}")
             sys.exit(1)
         selftest(cfg, project)
         return
@@ -621,7 +666,7 @@ def main():
     if event == "session-start":
         session_start(cfg, project)
         return
-    if not cfg:
+    if not cfg or cfg["_disabled"]:
         return
     log(f"{event} tool={ev.get('tool_name')} cfg={cfg['_path']} project={project}")
     if event == "pre-edit":
@@ -635,7 +680,7 @@ def main():
     elif event == "gate":
         gate(cfg, ev, project, sys.argv[2] if len(sys.argv) > 2 else "stop")
     else:
-        sys.stderr.write(f"enforce: unknown event {event}\n")
+        sys.stderr.write(f"rules: unknown event {event}\n")
         sys.exit(64)
 
 
@@ -643,7 +688,7 @@ def fail_closed(event, exc):
     # A broken config or a crash must not read as "allowed". Exit 2 blocks on
     # PreToolUse, Stop and TaskCompleted; PostToolUse cannot block, so it
     # reports the crash beside the tool result instead.
-    msg = f"enforce: {event} failed ({type(exc).__name__}: {exc}). Fix .claude/enforce.json or the plugin before continuing."
+    msg = f"rules: {event} failed ({type(exc).__name__}: {exc}). Fix .claude/rules.json or the plugin before continuing."
     if event == "session-start":
         print(json.dumps({"systemMessage": msg}))
         sys.exit(0)

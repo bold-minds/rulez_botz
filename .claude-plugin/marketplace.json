@@ -1,13 +1,13 @@
 {
-  "name": "enforce",
-  "description": "Claude Code enforcement: language rules as hooks, gates, and deny rules, generated per repo and proven by a self-test.",
+  "name": "rules",
+  "description": "Rules about how code is written, held by the harness: hooks, gates, deny rules, generated per repo and proven by a self-test.",
   "owner": {
     "name": "Bold Minds"
   },
   "plugins": [
     {
-      "name": "enforce",
-      "description": "Language-specific coding rules as harness enforcement. A configure skill audits a repo, writes .claude/enforce.json plus rules and deny rules, and the plugin's hooks enforce it on every edit, every Bash call, and before Claude says done.",
+      "name": "rules",
+      "description": "/rules:audit-repo, /rules:add-rule, /rules:enable, /rules:disable. One .claude/rules.json per repo drives hooks that refuse forbidden edits and commands, run the language's checks after each edit, and run the gate before Claude says done.",
       "source": "./",
       "category": "productivity"
     }

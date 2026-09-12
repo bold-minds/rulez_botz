@@ -37,4 +37,4 @@ the one signal that settles it.
   checks that must run while it is active (`once: true` for setup).
 - Subagent **plus** skills: `skills:` preloads the playbook into the worker's context.
 - Hook **plus** deny: the hook explains, the deny rule holds.
-- Plugin **plus** repo config: the plugin is generic (this one), the repo's `enforce.json` is the policy.
+- Plugin **plus** repo config: the plugin is generic (this one), the repo's `rules.json` is the policy.

@@ -7,9 +7,9 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/enforce.py", "pre-edit"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/rules.py", "pre-edit"],
             "timeout": 30,
-            "statusMessage": "enforce: checking edit against language rules"
+            "statusMessage": "rules:checking edit against language rules"
           }
         ]
       },
@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/enforce.py", "pre-bash"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/rules.py", "pre-bash"],
             "timeout": 30
           }
         ]
@@ -32,9 +32,9 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/enforce.py", "post-edit"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/rules.py", "post-edit"],
             "timeout": 300,
-            "statusMessage": "enforce: running language checks on the edited file"
+            "statusMessage": "rules:running language checks on the edited file"
           }
         ]
       }
@@ -45,7 +45,7 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/enforce.py", "session-start"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/rules.py", "session-start"],
             "timeout": 15
           }
         ]
@@ -57,9 +57,9 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/enforce.py", "gate", "stop"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/rules.py", "gate", "stop"],
             "timeout": 3600,
-            "statusMessage": "enforce: running the gate before Claude stops"
+            "statusMessage": "rules:running the gate before Claude stops"
           }
         ]
       }
@@ -70,9 +70,9 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/enforce.py", "gate", "task"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/rules.py", "gate", "task"],
             "timeout": 3600,
-            "statusMessage": "enforce: running the gate before the task closes"
+            "statusMessage": "rules:running the gate before the task closes"
           }
         ]
       }

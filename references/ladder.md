@@ -24,7 +24,7 @@ sub-agents, plugin-evals) on 2026-09-12, Claude Code 2.1.269.
 Measurement, outside the ladder: `claude plugin eval` (graders `tool_used`, `tool_order`,
 `regex`, `file_exists`, `llm`; with/without-plugin Δ; `--threshold` exits 1 for CI). It runs the
 plugin in an empty sandbox with **no project `.claude/` loaded**, so it proves a plugin's hooks and
-skills, not a repo's generated config. A repo's config is proven by `enforce.py selftest` and
+skills, not a repo's generated config. A repo's config is proven by `rules.py selftest` and
 `tests/verify.sh`-style black-box runs instead.
 
 ## Placement rules
