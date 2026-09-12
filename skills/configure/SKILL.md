@@ -42,6 +42,10 @@ writes the config they read. No settings.json hook entries are generated.
 Before proposing anything, read and classify what already exists at the chosen scope, and at
 the other scope if it is present:
 
+- An existing `enforce.json` first, and print its `gate.command` and every `post` command
+  verbatim: those run on this machine the moment a matching file is edited, and Claude Code's
+  trust dialog does not list them. Do not run selftest, or anything else, before the user has
+  seen them.
 - `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/*.md`: every "always" /
   "never" / "must" sentence is a candidate rule currently on the **prose** rung.
 - `.claude/settings.json` and `settings.local.json`: `permissions.deny/ask` (rung: deny),
@@ -88,7 +92,8 @@ In this order. Every file is plain and readable; nothing is minified or generate
 1. **`enforce.json`** at the scope. Schema: `references/enforce-json.md`. Every `refuse` rule
    carries a `selftest` line (and `selftestAllowed` when it has an `unless`) so the self-test can
    prove it fires. Copy the reason text from the user's own rule wording.
-2. **`rules/<lang>.md`** with `paths:` frontmatter matching the language's globs, for the rules
+2. **`rules/<lang>.md`** with `paths:` frontmatter in the `**/*.ext` form (the one form that
+   means the same in Claude's `paths:` and in `enforce.json`), for the rules
    that stay prose (the ones no regex can hold: naming, structure, "prefer X"). Keep each under
    40 lines. Do not restate what a hook already enforces; say instead "comments are refused by
    the pre-edit hook" so Claude knows why an edit bounced.
@@ -126,7 +131,7 @@ The deliverable. One row per rule the user asked for, numbered, no rule missing:
 
 | # | Rule | Mechanism | Rung | Proven by |
 | :-- | :-- | :-- | :-- | :-- |
-| 1 | No comments in Go | `languages.go.refuse` | PreToolUse deny | selftest + live probe |
+| 1 | No `//` or `/*` comments in Go (regex, not a parser) | `languages.go.refuse` | PreToolUse deny | selftest + live probe |
 | 2 | gofmt clean | `languages.go.post` | PostToolUse block | selftest (binary), first edit |
 | 3 | Gate green before done | `gate` | Stop block / TaskCompleted exit 2 | selftest (command exists) |
 | 4 | Table names are snake_case | `rules/go.md` | prose (paths-scoped) | none: not mechanical |

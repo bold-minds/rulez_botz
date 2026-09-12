@@ -9,15 +9,15 @@ model, holds it:
 | Rung | Mechanism | This plugin |
 | :-- | :-- | :-- |
 | 1 | `permissions.deny` | written by the `configure` skill for rules that must hold with the plugin off |
-| 2 | `PreToolUse` hook | `pre-edit` refuses forbidden text and paths per language; `pre-bash` refuses forbidden commands |
-| 3 | `Stop` / `TaskCompleted` hook | `gate` runs the repo's gate before Claude may say done or close a task |
-| 4 | `PostToolUse` hook | `post-edit` runs the language's formatter / vet / lint on the touched file and reports back |
+| 2 | `PreToolUse` hook | `pre-edit` refuses forbidden added lines and forbidden new paths per language; `pre-bash` refuses forbidden commands |
+| 3 | `Stop` / `TaskCompleted` hook | `gate` runs the repo's gate before Claude may stop or close a task, whenever the tree changed since the last green run |
+| 4 | `PostToolUse` hook | `post-edit` runs the language's formatter / vet / lint on the touched file and attaches what failed to the tool result |
 | 5 | LSP plugin | `configure` installs the official code-intelligence plugin per language |
 | 10 | `.claude/rules/<lang>.md` with `paths:` | `configure` writes the rules no regex can hold, scoped so they cost nothing otherwise |
 
 One config file drives all of it. The hooks are generic; the config says what each language
 forbids, checks, and gates. Full ladder and the docs it rests on:
-`skills/configure/references/ladder.md`.
+`skills/configure/references/ladder.md`. Linux and macOS.
 
 ## Install
 
@@ -48,8 +48,8 @@ self-test, and ends with a coverage table: every rule, its mechanism, its rung, 
   "languages": {
     "go": {
       "paths": ["**/*.go"], "roots": ["go.mod"],
-      "refuse": [{ "pattern": "^\\s*//", "unless": "^\\s*//go:", "reason": "No comments in Go.", "selftest": "// x", "selftestAllowed": "//go:embed f" }],
-      "post": [{ "run": "gofmt -l {file}", "failOnOutput": true }, "cd {root} && go vet {pkg}"]
+      "refuse": [{ "pattern": "(^|\\s)//|/\\*", "unless": "^\\s*//go:", "reason": "No comments in Go.", "selftest": "x := 1 // why", "selftestAllowed": "//go:embed f" }],
+      "post": [{ "run": "gofmt -l {file}", "failOnOutput": true, "timeout": 30 }, { "run": "cd {root} && go vet {pkg}", "timeout": 90 }]
     }
   }
 }
@@ -58,16 +58,33 @@ self-test, and ends with a coverage table: every rule, its mechanism, its rung, 
 Schema: `skills/configure/references/enforce-json.md`. Per-language catalogs of checks and
 common refuse rules: `skills/configure/references/languages/`.
 
+## Security
+
+`enforce.json` is code the repo runs on your machine: `post` and `gate` commands execute through
+`sh -c` the first time Claude edits a matching file or stops. That is the same power a hook in
+`.claude/settings.json` has, with one difference: Claude Code lists settings-file hooks in its
+workspace trust dialog, and it does not list `enforce.json`. Before working in a repo you did not
+write, read its `.claude/enforce.json` as you would its Makefile. The `configure` skill reads an
+existing one aloud before it runs anything. Placeholders (`{file}`, `{root}`, ...) are
+shell-quoted, so a file name cannot inject into a command.
+
 ## Prove it
 
 ```
-python3 hooks/enforce.py selftest     # every refuse rule fires on its selftest line; every tool exists; the gate is runnable
-tests/verify.sh                       # black-box: synthetic hook events through the real script, 23 assertions, no model
-claude plugin eval . --scaffold --allow-tools Edit Write Read   # live: Claude tries the forbidden edit and is refused
+python3 hooks/enforce.py selftest     # every refuse rule fires on its selftest line; every tool exists; the gate is runnable; timeouts fit the budget
+tests/verify.sh                       # black-box: 38 assertions, synthetic hook events through the real script, no model
+claude plugin eval . --scaffold --allow-tools Edit Write Read Glob   # live: Claude tries the forbidden edit and is refused
 ```
 
-`claude plugin eval` runs in an empty sandbox with no project `.claude/` loaded, so it proves
-the plugin's hooks, not a repo's config; `selftest` and `verify.sh` cover that side.
+Mutants killed by `tests/verify.sh` (each a one-line change to a copy of `enforce.py`): drop
+`unless`; ignore `failOnOutput`; drop the gate `env`; hardcode `tailLines`; govern files outside
+the project; check whole Write content instead of added lines; drop the `~/.claude` fallback;
+never skip an unchanged tree. 8/8.
+
+`claude plugin eval` runs each case in a sandbox with only the plugin loaded; the case's own
+scaffold writes the `enforce.json` it tests against. It proves the plugin's hooks fire in a live
+session; `selftest` and `verify.sh` prove a config. Eval numbers in the CHANGELOG say how many
+runs and arms they came from.
 
 ## What it does not do
 
@@ -75,3 +92,5 @@ the plugin's hooks, not a repo's config; `selftest` and `verify.sh` cover that s
 - Catch a file rewritten by a Bash command. Add a `FileChanged` hook for named files if you need that.
 - Invent a gate or a threshold. The repo's gate is the gate; its thresholds are the repo's.
 - Turn judgment into regex. Rules that need judgment stay prose and the coverage table says so.
+- Refuse what a regex on one line cannot see. "No comments" with the catalog pattern catches `//`
+  at a line start or after whitespace and `/*`; it does not parse Go.

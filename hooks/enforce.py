@@ -2,15 +2,18 @@
 """enforce: one script behind every hook the plugin registers.
 
 Events (first argument):
-  pre-edit   PreToolUse  on Edit|Write|MultiEdit  -> refuse text or paths a rule forbids
+  pre-edit   PreToolUse  on Edit|Write            -> refuse text or paths a rule forbids
   pre-bash   PreToolUse  on Bash                  -> refuse commands a rule forbids
-  post-edit  PostToolUse on Edit|Write|MultiEdit  -> run the language's checks on the file
+  post-edit  PostToolUse on Edit|Write            -> run the language's checks on the file
   gate stop  Stop                                 -> run the gate; block the stop while it is red
   gate task  TaskCompleted                        -> run the gate; refuse to close the task while red
   selftest   (no stdin)                           -> prove the config: every rule fires, every tool exists
 
 Config: .claude/enforce.json in the project, else ~/.claude/enforce.json. Schema in
 skills/configure/references/enforce-json.md. No config means every event exits 0.
+Rules apply only to files under the project; the project is the `cwd` the event
+carries (a worktree, when Claude is in one), else CLAUDE_PROJECT_DIR, else the cwd.
+Linux and macOS only.
 """
 import hashlib
 import json
@@ -22,8 +25,10 @@ import sys
 import tempfile
 import time
 
-PROJECT = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
 HOME = os.path.expanduser("~")
+POST_EDIT_BUDGET = 290   # hooks.json gives post-edit 300s; a hook that hits its timeout renders no decision
+GATE_BUDGET = 3500       # hooks.json gives gate 3600s; same reason
+DEFAULT_CHECK_TIMEOUT = 60
 
 
 def log(msg):
@@ -33,14 +38,22 @@ def log(msg):
             f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
 
 
-def load_config():
-    for base in (os.path.join(PROJECT, ".claude"), os.path.join(HOME, ".claude")):
+def norm(path):
+    return os.path.abspath(path.replace("\\", "/")).rstrip("/") or "/"
+
+
+def project_dir(ev):
+    return norm(ev.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+
+
+def load_config(project):
+    for base, scope in ((os.path.join(project, ".claude"), "project"), (os.path.join(HOME, ".claude"), "user")):
         path = os.path.join(base, "enforce.json")
         if os.path.isfile(path):
             with open(path) as f:
                 cfg = json.load(f)
             cfg["_path"] = path
-            cfg["_scope"] = "project" if base.startswith(PROJECT) else "user"
+            cfg["_scope"] = scope
             return cfg
     return None
 
@@ -51,6 +64,18 @@ def read_event():
         return {}
     return json.loads(raw)
 
+
+def as_list(v):
+    if v is None:
+        return []
+    return v if isinstance(v, list) else [v]
+
+
+# ---------------------------------------------------------------- globs
+# The plugin's own syntax, matched against the project-relative path:
+#   **/  any directories (or none)   **  anything   *  within one segment
+#   ?    one character               {a,b}  alternatives   [abc]  a character class
+# Not gitignore: a bare `*.go` matches only at the root, `src/**` needs a `/`.
 
 def glob_to_regex(glob):
     out = ""
@@ -75,8 +100,15 @@ def glob_to_regex(glob):
                 out += re.escape(c)
                 i += 1
             else:
-                alts = glob[i + 1:j].split(",")
-                out += "(?:" + "|".join(re.escape(a) for a in alts) + ")"
+                out += "(?:" + "|".join(re.escape(a) for a in glob[i + 1:j].split(",")) + ")"
+                i = j + 1
+        elif c == "[":
+            j = glob.find("]", i)
+            if j == -1:
+                out += re.escape(c)
+                i += 1
+            else:
+                out += glob[i:j + 1]
                 i = j + 1
         else:
             out += re.escape(c)
@@ -84,16 +116,17 @@ def glob_to_regex(glob):
     return re.compile("^" + out + "$")
 
 
-def rel_path(path):
-    path = path.replace("\\", "/")
-    abs_path = os.path.abspath(os.path.join(PROJECT, path)) if not os.path.isabs(path) else path
-    if abs_path.startswith(PROJECT.rstrip("/") + "/"):
-        return abs_path[len(PROJECT.rstrip("/")) + 1:], abs_path
-    return abs_path.lstrip("/"), abs_path
-
-
 def matches_any(rel, globs):
-    return any(glob_to_regex(g).match(rel) for g in globs or [])
+    return any(glob_to_regex(g).match(rel) for g in as_list(globs))
+
+
+def rel_path(project, path):
+    # (relative path, absolute path) for a file under the project; None when it
+    # is outside: rules never reach the scratchpad or another checkout.
+    abs_path = norm(path if os.path.isabs(path.replace("\\", "/")) else os.path.join(project, path))
+    if abs_path == project or not abs_path.startswith(project + "/"):
+        return None, abs_path
+    return abs_path[len(project) + 1:], abs_path
 
 
 def language_for(cfg, rel):
@@ -103,24 +136,34 @@ def language_for(cfg, rel):
     return None, None
 
 
-def edited_texts(tool_name, tool_input):
-    if tool_name == "Write":
-        return [tool_input.get("content", "")]
+# ---------------------------------------------------------------- pre-edit
+
+def added_lines(tool_name, tool_input, abs_path):
+    # The lines this call introduces. For Edit that is new_string; for Write it
+    # is every line of content not already in the file, so rewriting a file that
+    # carries an old violation is not refused for the old line.
     if tool_name == "Edit":
-        return [tool_input.get("new_string", "")]
-    if tool_name == "MultiEdit":
-        return [e.get("new_string", "") for e in tool_input.get("edits", [])]
+        return tool_input.get("new_string", "").splitlines()
+    if tool_name == "Write":
+        new = tool_input.get("content", "").splitlines()
+        if os.path.isfile(abs_path):
+            try:
+                with open(abs_path, errors="replace") as f:
+                    existing = set(f.read().splitlines())
+                return [l for l in new if l not in existing]
+            except OSError:
+                pass
+        return new
     return []
 
 
-def first_violation(texts, rules):
+def first_violation(lines, rules):
     for rule in rules or []:
-        pat = re.compile(rule["pattern"], re.M)
-        unless = re.compile(rule["unless"], re.M) if rule.get("unless") else None
-        for text in texts:
-            for line in text.splitlines():
-                if pat.search(line) and not (unless and unless.search(line)):
-                    return rule, line.strip()
+        pat = re.compile(rule["pattern"])
+        unless = [re.compile(u) for u in as_list(rule.get("unless"))]
+        for line in lines:
+            if pat.search(line) and not any(u.search(line) for u in unless):
+                return rule, line.strip()
     return None, None
 
 
@@ -135,25 +178,25 @@ def deny(reason):
     sys.exit(0)
 
 
-# ---------------------------------------------------------------- pre-edit
-
-def pre_edit(cfg, ev):
+def pre_edit(cfg, ev, project):
     tool_name = ev.get("tool_name", "")
     tool_input = ev.get("tool_input") or {}
     file_path = tool_input.get("file_path")
     if not file_path:
         return
-    rel, _ = rel_path(file_path)
+    rel, abs_path = rel_path(project, file_path)
+    if rel is None:
+        return
 
-    if tool_name == "Write":
+    if tool_name == "Write" and not os.path.exists(abs_path):
         for rule in (cfg.get("paths") or {}).get("refuse", []):
-            if matches_any(rel, [rule["glob"]]) and not matches_any(rel, rule.get("unless")):
+            if matches_any(rel, rule["glob"]) and not matches_any(rel, rule.get("unless")):
                 deny(f"enforce: refused to create {rel}. {rule['reason']}")
 
     name, lang = language_for(cfg, rel)
     if not lang:
         return
-    rule, line = first_violation(edited_texts(tool_name, tool_input), lang.get("refuse"))
+    rule, line = first_violation(added_lines(tool_name, tool_input, abs_path), lang.get("refuse"))
     if rule:
         deny(f"enforce [{name}]: refused edit to {rel}. {rule['reason']}\nOffending line: {line}")
 
@@ -170,34 +213,31 @@ def pre_bash(cfg, ev):
 # ---------------------------------------------------------------- post-edit
 
 def run(cmd, cwd, env=None, timeout=60):
+    # Commands come from the repo's own enforce.json, like a Makefile. See the
+    # README's security section: an enforce.json is code the repo runs on your machine.
     full_env = dict(os.environ)
     full_env.update(env or {})
     try:
         p = subprocess.run(cmd, shell=True, cwd=cwd, env=full_env, capture_output=True, text=True, timeout=timeout)
-        return p.returncode, (p.stdout or "") + (p.stderr or "")
+        return p.returncode, p.stdout or "", p.stderr or ""
     except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout}s"
+        return 124, "", f"timed out after {timeout}s"
 
 
-def find_root(abs_dir, markers):
-    # Nearest ancestor of the file, up to the project, holding one of the
-    # language's manifest files (go.mod, package.json, ...). A repo with several
-    # modules and no workspace file needs its tools run from the module, not the root.
+def find_root(project, abs_dir, markers):
     d = abs_dir
-    top = PROJECT.rstrip("/")
     while True:
-        if any(os.path.exists(os.path.join(d, m)) for m in markers or []):
+        if any(os.path.exists(os.path.join(d, m)) for m in as_list(markers)):
             return d
-        if d == top or d == "/" or not d.startswith(top):
-            return top
+        if d == project or d == "/" or not d.startswith(project):
+            return project
         d = os.path.dirname(d)
 
 
-def substitute(cmd, rel, abs_path, roots=None):
-    # Commands come from the repo's own enforce.json, like a Makefile; the file
-    # path comes from the tool call, so it is quoted before it meets the shell.
+def substitute(cmd, project, rel, abs_path, roots=None):
+    # The file path comes from the tool call, so it is quoted before it meets the shell.
     d = os.path.dirname(rel) or "."
-    root = find_root(os.path.dirname(abs_path), roots)
+    root = find_root(project, os.path.dirname(abs_path), roots)
     pkg_dir = os.path.relpath(os.path.dirname(abs_path), root)
     pkg = "." if pkg_dir == "." else "./" + pkg_dir
     return (cmd.replace("{file}", shlex.quote(abs_path))
@@ -212,25 +252,32 @@ def tail(text, n=40):
     return "\n".join(lines[-n:])
 
 
-def post_edit(cfg, ev):
+def post_edit(cfg, ev, project):
     tool_input = ev.get("tool_input") or {}
     file_path = tool_input.get("file_path")
     if not file_path:
         return
-    rel, abs_path = rel_path(file_path)
+    rel, abs_path = rel_path(project, file_path)
+    if rel is None:
+        return
     name, lang = language_for(cfg, rel)
     if not lang or not lang.get("post"):
         return
     failures = []
+    deadline = time.monotonic() + POST_EDIT_BUDGET
     for check in lang["post"]:
         if isinstance(check, str):
             check = {"run": check}
-        cmd = substitute(check["run"], rel, abs_path, lang.get("roots"))
-        rc, out = run(cmd, PROJECT, check.get("env"), check.get("timeout", 120))
+        cmd = substitute(check["run"], project, rel, abs_path, lang.get("roots"))
+        remaining = deadline - time.monotonic()
+        if remaining < 5:
+            failures.append(f"$ {cmd}\n(not run: the post-edit budget of {POST_EDIT_BUDGET}s is spent)")
+            continue
+        rc, out, err = run(cmd, project, check.get("env"), min(check.get("timeout", DEFAULT_CHECK_TIMEOUT), remaining))
         failed = rc != 0 or (check.get("failOnOutput") and out.strip())
-        log(f"post-edit {name}: {cmd} rc={rc} failed={failed}")
+        log(f"post-edit {name}: {cmd} rc={rc} failed={bool(failed)}")
         if failed:
-            failures.append(f"$ {cmd}\n{tail(out) or f'(exit {rc}, no output)'}")
+            failures.append(f"$ {cmd}\n{tail(out + err) or f'(exit {rc}, no output)'}")
     if failures:
         print(json.dumps({
             "decision": "block",
@@ -240,49 +287,72 @@ def post_edit(cfg, ev):
 
 # ---------------------------------------------------------------- gate
 
-def state_file(ev):
-    base = ev.get("scratchpad_dir") or tempfile.gettempdir()
-    return os.path.join(base, f"enforce-gate-{ev.get('session_id', 'nosession')}")
+def git(project, *args):
+    rc, out, _ = run("git " + " ".join(shlex.quote(a) for a in args), project, timeout=60)
+    return rc, out
 
 
-def tree_dirty():
-    rc, out = run("git status --porcelain --untracked-files=all", PROJECT, timeout=30)
+def tree_fingerprint(project):
+    # What the gate would judge: tracked changes by content, untracked files by
+    # name, size and mtime. Same fingerprint, same verdict; the gate is skipped.
+    rc, status = git(project, "status", "--porcelain=v1", "--untracked-files=all")
     if rc != 0:
-        return True
-    return bool(out.strip())
+        return None
+    _, diff = git(project, "diff", "HEAD")
+    h = hashlib.sha256()
+    h.update(status.encode())
+    h.update(diff.encode())
+    for line in status.splitlines():
+        if line.startswith("??"):
+            p = os.path.join(project, line[3:])
+            try:
+                st = os.stat(p)
+                h.update(f"{p}:{st.st_size}:{st.st_mtime_ns}".encode())
+            except OSError:
+                pass
+    return h.hexdigest()
 
 
-def gate(cfg, ev, mode):
+def tracked_dirty(project):
+    rc, status = git(project, "status", "--porcelain=v1", "--untracked-files=no")
+    return rc != 0 or bool(status.strip())
+
+
+def state_file(ev, project):
+    base = ev.get("scratchpad_dir") or tempfile.gettempdir()
+    key = hashlib.sha256(f"{ev.get('session_id', 'nosession')}:{project}".encode()).hexdigest()[:16]
+    return os.path.join(base, f"enforce-gate-{key}")
+
+
+def gate(cfg, ev, project, mode):
     g = cfg.get("gate")
     if not g or not g.get("command"):
         return
-    if mode not in (g.get("on") or ["stop", "task"]):
+    if mode not in as_list(g.get("on") or ["stop", "task"]):
         return
-    if g.get("when", "dirty") == "dirty" and not tree_dirty():
+    when = g.get("when", "changed")
+    sf = state_file(ev, project)
+    fp = None
+    if when == "changed":
+        fp = tree_fingerprint(project)
+        if fp and os.path.isfile(sf):
+            with open(sf) as f:
+                if f.read().strip() == fp:
+                    return
+    elif when == "dirty" and not tracked_dirty(project):
         return
-    rc, out = run(g["command"], PROJECT, g.get("env"), g.get("timeout", 1800))
-    if rc == 0:
-        return
-    excerpt = tail(out, g.get("tailLines", 60))
-    reason = f"enforce: the gate is red (`{g['command']}` exited {rc}). Fix it before you are done.\n\n{excerpt}"
 
+    rc, out, err = run(g["command"], project, g.get("env"), min(g.get("timeout", GATE_BUDGET), GATE_BUDGET))
+    if rc == 0:
+        if fp:
+            with open(sf, "w") as f:
+                f.write(fp)
+        return
+    excerpt = tail(out + err, g.get("tailLines", 60))
+    reason = f"enforce: the gate is red (`{g['command']}` exited {rc}). Fix it before you are done.\n\n{excerpt}"
     if mode == "task":
         sys.stderr.write(reason + "\n")
         sys.exit(2)
-
-    digest = hashlib.sha256(excerpt.encode()).hexdigest()
-    sf = state_file(ev)
-    previous = None
-    if os.path.isfile(sf):
-        with open(sf) as f:
-            previous = f.read().strip()
-    with open(sf, "w") as f:
-        f.write(digest)
-    if ev.get("stop_hook_active") and previous == digest:
-        print(json.dumps({
-            "systemMessage": "enforce: the gate is still red and the failure has not changed since the last block; letting Claude stop. The work is NOT done.",
-        }))
-        return
     print(json.dumps({"decision": "block", "reason": reason}))
 
 
@@ -294,33 +364,26 @@ def which(binary):
     return any(os.access(os.path.join(p, binary), os.X_OK) for p in os.environ.get("PATH", "").split(os.pathsep))
 
 
-def installed_node_bin(tool, max_depth=4):
-    # `npx --no-install tool` only works where node_modules/.bin/tool exists;
-    # PATH cannot answer that, the tree can.
-    top = PROJECT.rstrip("/")
-    for dirpath, dirnames, _ in os.walk(top):
-        depth = dirpath[len(top):].count("/")
-        if "node_modules" in dirnames:
-            if os.access(os.path.join(dirpath, "node_modules", ".bin", tool), os.X_OK):
-                return True
+def installed_node_bin(project, tool, max_depth=4):
+    for dirpath, dirnames, _ in os.walk(project):
+        depth = dirpath[len(project):].count("/")
+        if "node_modules" in dirnames and os.access(os.path.join(dirpath, "node_modules", ".bin", tool), os.X_OK):
+            return True
         dirnames[:] = [d for d in dirnames if d not in ("node_modules", ".git", "dist", "build") and depth < max_depth]
     return False
 
 
 def sample_path(glob):
-    # One concrete path the glob matches, so the selftest can prove routing:
-    # `apps/**/*.{ts,svelte}` -> `apps/x/sample.ts`.
     s = re.sub(r"\{([^}]*)\}", lambda m: m.group(1).split(",")[0], glob)
-    s = s.replace("**/", "x/").replace("**", "x").replace("*", "sample").replace("?", "a")
-    return s
+    s = re.sub(r"\[([^\]])[^\]]*\]", r"\1", s)
+    return s.replace("**/", "x/").replace("**", "x").replace("*", "sample").replace("?", "a")
 
 
 def tool_binary(cmd):
-    # The program a check actually runs: skip a leading `cd dir &&`, env
-    # assignments, and `env`, so the selftest names the tool that must exist.
-    parts = re.split(r"\s*(?:&&|;|\|\|)\s*", cmd.strip())
-    for part in parts:
-        toks = part.split()
+    # The program a check actually runs: past a leading `(`, `cd dir &&`, env
+    # assignments and `env`, so the selftest names the tool that must exist.
+    for part in re.split(r"\s*(?:&&|;|\|\|)\s*", cmd.strip()):
+        toks = part.lstrip("(").split()
         while toks and (toks[0] == "env" or "=" in toks[0]):
             toks = toks[1:]
         if not toks or toks[0] == "cd":
@@ -329,7 +392,18 @@ def tool_binary(cmd):
     return cmd.split()[0] if cmd.split() else cmd
 
 
-def selftest(cfg):
+def check_tool(project, cmd):
+    npx = re.search(r"\bnpx\s+--no-install\s+(\S+)", cmd)
+    if npx:
+        return "ok" if installed_node_bin(project, npx.group(1)) else \
+            f"FAIL `{npx.group(1)}` not in any node_modules/.bin under the project; run npm ci where it is declared"
+    binary = tool_binary(cmd)
+    if which(binary) or os.access(os.path.join(project, binary), os.X_OK):
+        return "ok"
+    return f"FAIL `{binary}` not on PATH or executable in the project"
+
+
+def selftest(cfg, project):
     rows = []
     ok = True
 
@@ -340,7 +414,7 @@ def selftest(cfg):
             ok = False
 
     for name, lang in (cfg.get("languages") or {}).items():
-        paths = lang.get("paths") or []
+        paths = as_list(lang.get("paths"))
         if not paths:
             row(f"{name}: paths []", "PreToolUse/PostToolUse", "FAIL no paths glob")
             continue
@@ -356,47 +430,45 @@ def selftest(cfg):
             row(f"{name}: refuse /{rule['pattern']}/", "PreToolUse deny", "ok" if r else "FAIL selftest line did not trigger the rule")
             if rule.get("unless") and rule.get("selftestAllowed"):
                 r2, _ = first_violation([rule["selftestAllowed"]], [rule])
-                row(f"{name}:   unless /{rule['unless']}/", "PreToolUse allow", "ok" if not r2 else "FAIL allowed line was refused")
+                row(f"{name}:   unless {as_list(rule['unless'])}", "PreToolUse allow", "ok" if not r2 else "FAIL allowed line was refused")
+        budget = 0
         for check in lang.get("post") or []:
             cmd = check["run"] if isinstance(check, dict) else check
-            binary = tool_binary(cmd)
-            npx = re.search(r"\bnpx\s+--no-install\s+(\S+)", cmd)
-            if npx:
-                found = installed_node_bin(npx.group(1))
-                verdict = "ok" if found else f"FAIL `{npx.group(1)}` not in any node_modules/.bin under the project; run npm ci where it is declared"
-            else:
-                verdict = "ok" if which(binary) else f"FAIL `{binary}` not on PATH"
-            row(f"{name}: post `{cmd}`", "PostToolUse block+reason", verdict)
+            budget += check.get("timeout", DEFAULT_CHECK_TIMEOUT) if isinstance(check, dict) else DEFAULT_CHECK_TIMEOUT
+            row(f"{name}: post `{cmd}`", "PostToolUse block+reason", check_tool(project, cmd))
+        if budget > POST_EDIT_BUDGET:
+            row(f"{name}: post timeouts sum to {budget}s", "PostToolUse budget",
+                f"FAIL over the {POST_EDIT_BUDGET}s hook budget; a check past it is skipped and reported, not run")
 
     for rule in (cfg.get("bash") or {}).get("refuse", []):
         probe = rule.get("selftest")
         if not probe:
             row(f"bash: refuse /{rule['pattern']}/", "PreToolUse deny", "SKIP no 'selftest' command in the rule")
         else:
-            hit = bool(re.search(rule["pattern"], probe))
-            row(f"bash: refuse /{rule['pattern']}/", "PreToolUse deny", "ok" if hit else "FAIL selftest command did not match")
+            row(f"bash: refuse /{rule['pattern']}/", "PreToolUse deny",
+                "ok" if re.search(rule["pattern"], probe) else "FAIL selftest command did not match")
 
     for rule in (cfg.get("paths") or {}).get("refuse", []):
         probe = rule.get("selftest")
         if not probe:
             row(f"paths: refuse {rule['glob']}", "PreToolUse deny on Write", "SKIP no 'selftest' path in the rule")
         else:
-            hit = matches_any(probe, [rule["glob"]]) and not matches_any(probe, rule.get("unless"))
+            hit = matches_any(probe, rule["glob"]) and not matches_any(probe, rule.get("unless"))
             row(f"paths: refuse {rule['glob']}", "PreToolUse deny on Write", "ok" if hit else "FAIL selftest path was not refused")
 
     g = cfg.get("gate")
     if g and g.get("command"):
-        binary = g["command"].split()[0]
-        exists = which(binary) or os.access(os.path.join(PROJECT, binary), os.X_OK)
-        row(f"gate: `{g['command']}` on {g.get('on') or ['stop', 'task']}", "Stop block / TaskCompleted exit 2",
-            "ok" if exists else f"FAIL `{binary}` not found or not executable")
+        row(f"gate: `{g['command']}` on {as_list(g.get('on') or ['stop', 'task'])}, when={g.get('when', 'changed')}",
+            "Stop block / TaskCompleted exit 2", check_tool(project, g["command"]))
+        if g.get("timeout", 0) > GATE_BUDGET:
+            row(f"gate: timeout {g['timeout']}s", "gate budget", f"FAIL over the {GATE_BUDGET}s hook budget; a gate past it renders no decision")
     else:
         row("gate: none configured", "Stop / TaskCompleted", "SKIP nothing gates 'done'")
 
     width = max(len(r[0]) for r in rows) if rows else 10
-    print(f"enforce selftest  config={cfg['_path']}  scope={cfg['_scope']}")
+    print(f"enforce selftest  config={cfg['_path']}  scope={cfg['_scope']}  project={project}")
     for rule, mech, result in rows:
-        print(f"  {rule.ljust(width)}  {mech.ljust(30)}  {result}")
+        print(f"  {rule.ljust(width)}  {mech.ljust(34)}  {result}")
     print("RESULT: " + ("PASS" if ok else "FAIL"))
     sys.exit(0 if ok else 1)
 
@@ -408,25 +480,28 @@ def main():
         sys.stderr.write(__doc__)
         sys.exit(64)
     event = sys.argv[1]
-    cfg = load_config()
     if event == "selftest":
+        project = project_dir({})
+        cfg = load_config(project)
         if not cfg:
-            print("enforce selftest: no .claude/enforce.json in the project and none in ~/.claude")
+            print(f"enforce selftest: no .claude/enforce.json in {project} and none in ~/.claude")
             sys.exit(1)
-        selftest(cfg)
-        return
-    if not cfg:
+        selftest(cfg, project)
         return
     ev = read_event()
-    log(f"{event} tool={ev.get('tool_name')} cfg={cfg['_path']}")
+    project = project_dir(ev)
+    cfg = load_config(project)
+    if not cfg:
+        return
+    log(f"{event} tool={ev.get('tool_name')} cfg={cfg['_path']} project={project}")
     if event == "pre-edit":
-        pre_edit(cfg, ev)
+        pre_edit(cfg, ev, project)
     elif event == "pre-bash":
         pre_bash(cfg, ev)
     elif event == "post-edit":
-        post_edit(cfg, ev)
+        post_edit(cfg, ev, project)
     elif event == "gate":
-        gate(cfg, ev, sys.argv[2] if len(sys.argv) > 2 else "stop")
+        gate(cfg, ev, project, sys.argv[2] if len(sys.argv) > 2 else "stop")
     else:
         sys.stderr.write(f"enforce: unknown event {event}\n")
         sys.exit(64)

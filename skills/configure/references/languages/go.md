@@ -16,7 +16,7 @@ Refuse rules that Go projects commonly rule on:
 
 | Rule | `refuse` entry |
 | :-- | :-- |
-| No comments (directives allowed) | `{"pattern": "^\\s*//", "unless": "^\\s*//go:", "selftest": "// x", "selftestAllowed": "//go:embed f"}` |
+| No comments (directives allowed) | `{"pattern": "(^|\\s)//|/\\*", "unless": "^\\s*//go:", "selftest": "x := 1 // why", "selftestAllowed": "//go:embed f"}` — catches line-start and trailing `//` and `/*`; a `//` inside a string with a space before it is a false positive, and this is a regex, not a Go parser |
 | No `panic(` outside main | `{"pattern": "\\bpanic\\(", "selftest": "panic(err)"}` with `exclude` or `unless` for `main.go` |
 | No `fmt.Print` in library code | `{"pattern": "\\bfmt\\.Print(ln|f)?\\(", "selftest": "fmt.Println(x)"}` |
 | No `init()` | `{"pattern": "^func init\\(\\)", "selftest": "func init() {"}` |

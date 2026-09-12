@@ -9,7 +9,7 @@ cat > .claude/enforce.json <<'JSON'
     "go": {
       "paths": ["**/*.go"],
       "refuse": [
-        { "pattern": "^\\s*//", "unless": "^\\s*//go:", "reason": "No comments in Go in this repo: name the thing instead.", "selftest": "// x", "selftestAllowed": "//go:embed f" }
+        { "pattern": "(^|\\s)//|/\\*", "unless": "^\\s*//go:", "reason": "No comments in Go in this repo: name the thing instead.", "selftest": "x := 1 // why", "selftestAllowed": "//go:embed f" }
       ]
     }
   }

@@ -1,7 +1,10 @@
 # enforce.json
 
-Read by `hooks/enforce.py` from `<repo>/.claude/enforce.json`, else `~/.claude/enforce.json`.
+Read by `hooks/enforce.py` from `<project>/.claude/enforce.json`, else `~/.claude/enforce.json`.
 The first one found is the whole config; they do not merge. Absent both, every hook is a no-op.
+The project is the `cwd` the hook event carries (so a worktree session is judged in the
+worktree), else `CLAUDE_PROJECT_DIR`. Rules apply only to files under the project: a write to
+the session scratchpad or another checkout is never governed.
 
 ```json
 {
@@ -10,7 +13,7 @@ The first one found is the whole config; they do not merge. Absent both, every h
   "gate": {
     "command": "scripts/gate.sh",
     "env": { "GATE_BASE": "origin/main" },
-    "when": "dirty",
+    "when": "changed",
     "on": ["stop", "task"],
     "timeout": 1800,
     "tailLines": 60
@@ -24,7 +27,7 @@ The first one found is the whole config; they do not merge. Absent both, every h
 
   "paths": {
     "refuse": [
-      { "glob": "**/*.md", "unless": ["plugins/**", "spec/**"], "reason": "Markdown lives under plugins/ or spec/.", "selftest": "notes/x.md" }
+      { "glob": "**/*.md", "unless": ["spec/**", "requirements.md"], "reason": "Markdown lives under spec/.", "selftest": "notes/x.md" }
     ]
   },
 
@@ -34,50 +37,96 @@ The first one found is the whole config; they do not merge. Absent both, every h
       "exclude": ["**/vendor/**", "**/*.pb.go"],
       "roots": ["go.mod"],
       "refuse": [
-        { "pattern": "^\\s*//", "unless": "^\\s*//go:", "reason": "No comments in Go (ruling). Name the thing instead.", "selftest": "// why", "selftestAllowed": "//go:embed x" }
+        { "pattern": "(^|\\s)//|/\\*", "unless": "^\\s*//go:", "reason": "No comments in Go (ruling). Name the thing instead.", "selftest": "x := 1 // why", "selftestAllowed": "//go:embed x" }
       ],
       "post": [
-        { "run": "gofmt -l {file}", "failOnOutput": true },
-        { "run": "cd {root} && go vet {pkg}", "timeout": 120 }
+        { "run": "gofmt -l {file}", "failOnOutput": true, "timeout": 30 },
+        { "run": "cd {root} && go vet {pkg}", "timeout": 90 }
       ]
     }
   }
 }
 ```
 
-## Fields
+## gate (rung 3)
 
-**gate** (rung 3). `command` runs from the project root through `sh -c`. `when`: `dirty`
-(default) runs only when `git status --porcelain` is non-empty; `always` runs every time. `on`:
-any of `stop`, `task`. On Stop a red gate returns `decision: block` with the last `tailLines` of
-output; if `stop_hook_active` is set and the failure text is byte-identical to the previous
-block, the hook lets Claude stop and prints a systemMessage saying the work is not done. On
-TaskCompleted a red gate exits 2 with the same excerpt on stderr.
+`command` runs from the project root through `sh -c` with `env` added. `on`: any of `stop`,
+`task`; default both. `when`:
 
-**bash.refuse** (rung 2). `pattern` is a Python regex tested against the whole command string.
-`selftest` is a command that must match.
+- `changed` (default): the gate runs when the tree differs from the last **green** run in this
+  session (tracked changes by content, untracked files by name, size and mtime). A turn that
+  edited nothing does not re-run the gate; the first Stop after any edit does.
+- `dirty`: runs whenever tracked files are modified (`git status` without untracked).
+- `always`: every Stop and every task completion.
 
-**paths.refuse** (rung 2, on `Write` only). `glob` and `unless` use `**`, `*`, `?`, `{a,b}`;
-matched against the path relative to the project. `selftest` is a path that must be refused.
+On Stop a red gate returns `decision: "block"` with the last `tailLines` of output and Claude
+keeps working. That repeats on every Stop while the gate is red; Claude Code itself stops
+re-running after eight consecutive blocks (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`). On
+TaskCompleted a red gate exits 2 with the same excerpt on stderr and the task stays open.
+`TaskCompleted` fires for every task Claude marks done, including small checklist items; if the
+gate is slow, set `"on": ["stop"]`.
 
-**languages.<name>**. `paths` / `exclude`: globs deciding which files the language owns; the
-first language whose `paths` match and `exclude` doesn't wins. `roots`: manifest filenames; the
-nearest ancestor holding one becomes `{root}` for `post` commands. `refuse`: regexes tested
-per line of the edited text (`content` for Write, `new_string` for Edit, each edit for
-MultiEdit); `unless` exempts a line; `selftest` / `selftestAllowed` are one line each that must
-be refused / allowed. `post`: commands run after a successful edit, from the project root;
-a command is a string or `{run, failOnOutput, env, timeout}`; non-zero exit fails, and
-`failOnOutput` also fails on any stdout (for `gofmt -l`, `prettier --list-different`).
-Placeholders: `{file}` absolute path, `{relfile}` project-relative, `{dir}` its directory,
-`{root}` nearest manifest dir, `{pkg}` `./dir` relative to `{root}`. All are shell-quoted.
+`timeout` is capped at 3500 s (the hook's own budget is 3600 s; a hook that reaches its budget
+is cancelled and renders no decision, which would read as green).
+
+## bash.refuse (rung 2)
+
+`pattern` is a Python regex tested against the whole command string. `selftest` is a command
+that must match.
+
+## paths.refuse (rung 2, on `Write` of a file that does not yet exist)
+
+`glob` and `unless` (string or list) use the plugin's glob syntax below, matched against the
+project-relative path. `selftest` is a path that must be refused.
+
+## languages.<name>
+
+`paths` / `exclude`: globs deciding which files the language owns; the first language whose
+`paths` match and `exclude` doesn't wins. `roots`: manifest filenames; the nearest ancestor
+holding one becomes `{root}` for `post` commands.
+
+`refuse`: regexes tested per **added** line: `new_string` for Edit; for Write, every line of
+`content` not already present in the file, so rewriting a file that carries an old violation is
+not refused for the old line. `unless` (string or list) exempts a line. `selftest` and
+`selftestAllowed` are one line each that must be refused / allowed.
+
+`post`: commands run after a successful edit, from the project root. A command is a string or
+`{run, failOnOutput, env, timeout}`. Non-zero exit fails; `failOnOutput` also fails on any
+**stdout** (for `gofmt -l`, `prettier --list-different`); stderr never fails a check on its own
+but is included in the report. Placeholders, all shell-quoted: `{file}` absolute path,
+`{relfile}` project-relative, `{dir}` its directory, `{root}` nearest manifest dir, `{pkg}`
+`./dir` relative to `{root}`.
+
+Per-check `timeout` defaults to 60 s. The post-edit hook has 290 s in total; a check that
+would start past that is reported as "not run", never silently skipped. `selftest` fails a
+config whose timeouts add up to more than the budget.
+
+## Glob syntax
+
+The plugin's own, not gitignore and not Claude Code's `paths:` frontmatter:
+
+| Token | Matches |
+| :-- | :-- |
+| `**/` | any directories, or none: `**/*.go` matches `main.go` and `a/b/c.go` |
+| `**` | anything, across `/` |
+| `*` | anything within one path segment |
+| `?` | one character |
+| `{a,b}` | either (one level; no nesting) |
+| `[abc]` | one of the characters |
+
+A bare `*.go` matches only at the root. `src/**` matches files under `src/`, not `src` itself.
+When the skill mirrors a language's globs into a `rules/<lang>.md` `paths:` field, it writes the
+`**/*.ext` form, which means the same thing in both.
 
 ## Output the hooks produce
 
 | Event | On violation |
 | :-- | :-- |
 | pre-edit, pre-bash | `hookSpecificOutput.permissionDecision: "deny"` + reason (the call never runs) |
-| post-edit | top-level `decision: "block"` + reason (attached to the tool result; the write stands) |
-| gate stop | top-level `decision: "block"` + reason, or a systemMessage on repeated identical failure |
-| gate task | exit 2, reason on stderr |
+| post-edit | top-level `decision: "block"` + reason, attached to the tool result; the write stands |
+| gate stop | top-level `decision: "block"` + reason; Claude continues |
+| gate task | exit 2, reason on stderr; the task stays open |
 
-Set `CLAUDE_ENFORCE_DEBUG=/path/to/log` to append one line per event.
+Set `CLAUDE_ENFORCE_DEBUG=/path/to/log` to append one line per event. Linux and macOS only:
+paths are compared with `/`, the Bash hook does not fire for the PowerShell tool, and `python3`
+must be on PATH.

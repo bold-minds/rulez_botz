@@ -6,7 +6,7 @@ sub-agents, plugin-evals) on 2026-09-12, Claude Code 2.1.269.
 
 | Rung | Mechanism | Who enforces | What it can do | Scope per language |
 | :-- | :-- | :-- | :-- | :-- |
-| 1 | `permissions.deny` / `ask` | client, before hooks, even under bypassPermissions | forbid a tool call by path or command prefix; cannot require anything | `Edit(**/*.go)`, `Bash(sed -i *)` |
+| 1 | `permissions.deny` / `ask` | client, regardless of what any hook returns | forbid a tool call by path or command prefix; cannot require anything | `Edit(**/*.go)`, `Bash(sed -i *)` |
 | 2 | `PreToolUse` command hook (this plugin: `pre-edit`, `pre-bash`) | harness runs it; exit 2 / `permissionDecision: deny` blocks | refuse an edit or command and tell Claude why; rewrite input | script matches file globs |
 | 3 | `Stop` / `TaskCompleted` command hook (this plugin: `gate`) | harness runs it; `decision: block` keeps Claude working, exit 2 refuses the task | run the gate before "done"; cap 8 consecutive blocks | whole repo |
 | 4 | `PostToolUse` command hook (this plugin: `post-edit`) + `FileChanged` | harness runs it after the write; `decision: block` attaches the reason to the result | formatter/vet/lint on the touched file; cannot undo the write | script matches file globs |
@@ -41,7 +41,8 @@ skills, not a repo's generated config. A repo's config is proven by `enforce.py 
 
 - memory.md: "Claude treats them as context, not enforced configuration. To block an action regardless of what Claude decides, use a PreToolUse hook instead."
 - hooks.md: "Because the `if` filter is best-effort, use the permission system rather than a hook to enforce a hard allow or deny."
-- hooks.md (PostToolUse): "Exit code 2 isn't honored for this event. The tool already ran."
+- hooks.md, exit-code table (PostToolUse): "Shows stderr to Claude; the tool already ran." Exit 2 cannot block after the fact; this plugin uses `decision: "block"` + `reason` instead, which the same page defines for PostToolUse.
+- permissions.md: "Hook decisions don't bypass permission rules. Claude Code evaluates deny and ask rules regardless of what a PreToolUse hook returns."
 - hooks.md (PostToolUse): a `PostToolUse` hook matching `Edit|Write` does not run when a Bash command rewrites the file; use `FileChanged`.
 - permissions.md: Read/Edit deny rules "don't apply … to arbitrary subprocesses that read or write files indirectly"; enable the sandbox for that.
 - plugin-evals.md: "Nothing personal or project-level loads … no project-scoped `.claude/` … is read."
