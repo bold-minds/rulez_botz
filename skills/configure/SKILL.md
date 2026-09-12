@@ -7,7 +7,7 @@ description: >
   asks to set up, audit, strengthen, or verify hooks, deny rules, LSP plugins, or .claude/rules for a
   project. Trigger on: "enforce", "make Claude always", "stop Claude from", "coding standards",
   "quality gate", "hooks for Go/TS", "set up .claude for this repo", "audit my Claude config".
-argument-hint: "[project|user] [languages...]"
+argument-hint: "[project|user] [languages...]  |  add \"<rule>\""
 allowed-tools:
   - Read
   - Glob
@@ -168,6 +168,31 @@ The deliverable. One row per rule the user asked for, numbered, no rule missing:
 
 Rows on the prose rung say so plainly. Nothing is approved on a summary; the table is the
 summary.
+
+## Adding one rule later: `add "<the rule in the user's words>"`
+
+The full pass above is for setup. When a config already exists and the user wants one more
+rule, do this instead, without re-auditing:
+
+1. **Classify.** Put the rule on the ladder and say which rung in one line: text a regex can
+   refuse on an added line → `languages.<lang>.refuse`; a path that must never be created →
+   `paths.refuse`, plus a `permissions.deny` if it must hold with the plugin off; a command →
+   `bash.refuse` plus deny; "the file must pass X" → `post`; "must be true before done" → an
+   arm of the existing gate, not a new gate; anything that needs judgment → a line in
+   `rules/<lang>.md`, and say it is prose.
+2. **Write one entry.** The user's wording is the `reason` Claude will read when refused. Add
+   a `selftest` line, and `unless` + `selftestAllowed` for the obvious exception if there is
+   one. Touch nothing else in the file.
+3. **Re-trust, self-test.** The file changed, so trust is revoked: run `trust`, then
+   `selftest`, and show the output.
+4. **Probe once.** Attempt the forbidden thing in the live session; show the refusal.
+5. **One-row coverage table.** Rule, mechanism, rung, proof.
+6. **Existing violations.** Count them (`grep -c` or the check run over the tree) and say the
+   number. They are not enforced against: new code is held now, old code is brought up under
+   behavioural tests later. Never widen the gate to absolute mode for a new rule.
+
+If the rule cannot be held by any rung above prose, say so before writing anything, and
+offer the prose line as the whole result.
 
 ## Rules of the room
 
