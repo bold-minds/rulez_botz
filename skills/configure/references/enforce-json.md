@@ -73,6 +73,10 @@ gate exits 2 with the same excerpt on stderr and the task stays open. `TaskCompl
 every task Claude marks done, including small checklist items; if the gate is slow, set
 `"on": ["stop"]`.
 
+A project config's `post` and `gate` commands run only after `enforce.py trust` has recorded
+the file's hash in `<config home>/enforce-trusted.json`; until then they are skipped with a
+notice and the refuse rules still apply. A user-scope config is trusted as is.
+
 A config that cannot be read (bad JSON, a bad regex, a rule missing `reason`) fails **closed**:
 `pre-edit`, `pre-bash` and `gate` exit 2 with the error, `post-edit` reports it beside the tool
 result. A typo in `enforce.json` blocks edits until it is fixed; it never silently allows them.

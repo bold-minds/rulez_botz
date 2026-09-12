@@ -23,6 +23,18 @@
 - `evals/go-comment-refused`: 3 runs with the plugin, 3 without. With 1.00, without 0.00,
   Δ +1.00, $0.61. Without the plugin Claude added the comment every time.
 
+### Pre-mortem, same day
+
+- Trust: a project config's commands run only after `enforce.py trust` records its hash;
+  editing the file revokes it. Refuse rules apply regardless. Two mutants (always trusted;
+  ignore the hash) killed.
+- `SessionStart` line: config path, rule count, trusted or not. Absence means the plugin is off.
+- Skill asks how long the gate takes; over two minutes goes to TaskCompleted only or a fast
+  subset on Stop.
+- Worktree probe in the suite: a subdirectory cwd inside a worktree resolves to the worktree
+  root and its tracked config; the gate runs there and the main checkout is untouched.
+- Tests: 76 assertions.
+
 ### Second adversarial review, same day
 
 Thirteen findings. Fixed: the project is now the git top level of the event's `cwd`, so a Bash

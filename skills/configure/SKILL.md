@@ -97,8 +97,11 @@ One `AskUserQuestion` round (multi-select where sensible), nothing more:
    catalog default for that language, or **drop**. Default to keep only when the user has said
    the repo's practice is sound; otherwise show the catalog default beside the existing one
    and let them choose. For a kept gate: its env (e.g. `GATE_BASE=origin/main` for delta mode)
-   and whether it runs on Stop, on TaskCompleted, or both. Never propose thresholds; whoever
-   owns the gate owns those.
+   and how long it takes (ask; if unknown, time one run before writing the config). Under
+   two minutes: Stop and TaskCompleted. Over two minutes: TaskCompleted only, or a fast subset
+   on Stop with the full run left to CI, and say which was chosen. A slow gate on Stop is the
+   first thing a user deletes, and with it rung 3. Never propose thresholds; whoever owns the
+   gate owns those.
 5. Which CLAUDE.md sentences to replace with a pointer once a hook, deny rule, or gate holds
    them (step 4.5). Deleting is part of this one round, not a second question later.
 
@@ -131,7 +134,15 @@ In this order. Every file is plain and readable; nothing is minified or generate
 
 ## 5. Prove it
 
-Run the self-test and show its output verbatim:
+For a project-scope config, the commands it declares run on this machine only after the user
+has trusted the file. Print every `post` and `gate` command once more, then record the hash:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/hooks/enforce.py" trust
+```
+
+Any later edit to the file revokes trust until `trust` runs again. Then run the self-test and
+show its output verbatim:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/hooks/enforce.py" selftest

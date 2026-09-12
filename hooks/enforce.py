@@ -8,6 +8,13 @@ Events (first argument):
   gate stop  Stop                                 -> run the gate; block the stop while it is red
   gate task  TaskCompleted                        -> run the gate; refuse to close the task while red
   selftest   (no stdin)                           -> prove the config: every rule fires, every tool exists
+  session-start SessionStart                      -> say which config loaded, how many rules, whether trusted
+  trust      (no stdin)                           -> record the project config's hash as trusted
+
+Trust: a project config's `post` and `gate` commands run on this machine. They run only
+after `enforce.py trust` has recorded the file's hash in <config home>/enforce-trusted.json;
+until then refuse rules (regexes) still apply and commands are skipped with a notice. A
+user-scope config is yours and is trusted as is.
 
 Config: .claude/enforce.json in the project, else ~/.claude/enforce.json. Schema in
 skills/configure/references/enforce-json.md. No config means every event exits 0.
@@ -57,6 +64,22 @@ def project_dir(ev):
     return norm(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
 
 
+TRUST_FILE = os.path.join(CONFIG_HOME, "enforce-trusted.json")
+
+
+def file_hash(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def trusted(path):
+    try:
+        with open(TRUST_FILE) as f:
+            return json.load(f).get(path) == file_hash(path)
+    except (OSError, ValueError):
+        return False
+
+
 def load_config(project):
     for base, scope in ((os.path.join(project, ".claude"), "project"), (CONFIG_HOME, "user")):
         path = os.path.join(base, "enforce.json")
@@ -65,8 +88,58 @@ def load_config(project):
                 cfg = json.load(f)
             cfg["_path"] = path
             cfg["_scope"] = scope
+            cfg["_trusted"] = scope == "user" or trusted(path)
             return cfg
     return None
+
+
+def has_commands(cfg):
+    if (cfg.get("gate") or {}).get("command"):
+        return True
+    return any(lang.get("post") for lang in (cfg.get("languages") or {}).values())
+
+
+def untrusted_notice(cfg):
+    return (f"enforce: {cfg['_path']} declares commands but is not trusted on this machine, so its "
+            f"post-edit checks and gate are skipped. Read the file, then run: "
+            f"python3 <plugin>/hooks/enforce.py trust   (from the repo)")
+
+
+def count_rules(cfg):
+    n = len((cfg.get("bash") or {}).get("refuse", [])) + len((cfg.get("paths") or {}).get("refuse", []))
+    for lang in (cfg.get("languages") or {}).values():
+        n += len(lang.get("refuse") or []) + len(lang.get("post") or [])
+    if (cfg.get("gate") or {}).get("command"):
+        n += 1
+    return n
+
+
+def session_start(cfg, project):
+    if not cfg:
+        line = f"enforce: no enforce.json for {project} or in {CONFIG_HOME}; every hook is a no-op here"
+    else:
+        line = (f"enforce: {cfg['_scope']} config {cfg['_path']} loaded, {count_rules(cfg)} rules, "
+                + ("commands trusted" if cfg["_trusted"] else "NOT trusted: commands skipped until `enforce.py trust`"))
+    print(json.dumps({"systemMessage": line, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}))
+
+
+def trust(cfg):
+    if not cfg:
+        print("enforce trust: no config found")
+        sys.exit(1)
+    if cfg["_scope"] == "user":
+        print(f"enforce trust: {cfg['_path']} is user scope and already trusted")
+        return
+    try:
+        with open(TRUST_FILE) as f:
+            table = json.load(f)
+    except (OSError, ValueError):
+        table = {}
+    table[cfg["_path"]] = file_hash(cfg["_path"])
+    os.makedirs(os.path.dirname(TRUST_FILE), exist_ok=True)
+    with open(TRUST_FILE, "w") as f:
+        json.dump(table, f, indent=2)
+    print(f"enforce trust: recorded {cfg['_path']} ({table[cfg['_path']][:12]}) in {TRUST_FILE}")
 
 
 def read_event():
@@ -274,6 +347,9 @@ def post_edit(cfg, ev, project):
     name, lang = language_for(cfg, rel)
     if not lang or not lang.get("post"):
         return
+    if not cfg["_trusted"]:
+        print(json.dumps({"decision": "block", "reason": untrusted_notice(cfg)}))
+        return
     failures = []
     deadline = time.monotonic() + POST_EDIT_BUDGET
     for check in lang["post"]:
@@ -364,6 +440,9 @@ def gate(cfg, ev, project, mode):
     if not g or not g.get("command"):
         return
     if mode not in as_list(g.get("on") or ["stop", "task"]):
+        return
+    if not cfg["_trusted"]:
+        print(json.dumps({"systemMessage": untrusted_notice(cfg)}))
         return
     when = g.get("when", "changed")
     sf = state_file(ev, project)
@@ -506,6 +585,10 @@ def selftest(cfg, project):
     else:
         row("gate: none configured", "Stop / TaskCompleted", "SKIP nothing gates 'done'")
 
+    if has_commands(cfg):
+        row("trust: commands may run on this machine", "enforce-trusted.json",
+            "ok" if cfg["_trusted"] else "FAIL not trusted; read the commands, then `enforce.py trust`")
+
     width = max(len(r[0]) for r in rows) if rows else 10
     print(f"enforce selftest  config={cfg['_path']}  scope={cfg['_scope']}  project={project}")
     for rule, mech, result in rows:
@@ -521,17 +604,23 @@ def main():
         sys.stderr.write(__doc__)
         sys.exit(64)
     event = sys.argv[1]
-    if event == "selftest":
+    if event in ("selftest", "trust"):
         project = project_dir({})
         cfg = load_config(project)
+        if event == "trust":
+            trust(cfg)
+            return
         if not cfg:
-            print(f"enforce selftest: no .claude/enforce.json in {project} and none in ~/.claude")
+            print(f"enforce selftest: no .claude/enforce.json in {project} and none in {CONFIG_HOME}")
             sys.exit(1)
         selftest(cfg, project)
         return
     ev = read_event()
     project = project_dir(ev)
     cfg = load_config(project)
+    if event == "session-start":
+        session_start(cfg, project)
+        return
     if not cfg:
         return
     log(f"{event} tool={ev.get('tool_name')} cfg={cfg['_path']} project={project}")
@@ -555,6 +644,9 @@ def fail_closed(event, exc):
     # PreToolUse, Stop and TaskCompleted; PostToolUse cannot block, so it
     # reports the crash beside the tool result instead.
     msg = f"enforce: {event} failed ({type(exc).__name__}: {exc}). Fix .claude/enforce.json or the plugin before continuing."
+    if event == "session-start":
+        print(json.dumps({"systemMessage": msg}))
+        sys.exit(0)
     if event == "post-edit":
         print(json.dumps({"decision": "block", "reason": msg}))
         sys.exit(0)

@@ -68,6 +68,32 @@ ev()  { python3 "$PY" "$@" 2>"$ERR"; echo $? > "$RCF"; }
 E()   { printf '{"cwd":"%s",%s}' "${CWD:-$REPO}" "$1"; }   # every real event carries cwd
 S='"session_id":"s1","scratchpad_dir":"'"$TMP"'"'
 
+echo "# trust"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// why"}' | ev pre-edit)
+has   "untrusted config: refuse rules still apply" '"permissionDecision": "deny"' "$out"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/bad.go"},"tool_response":{}' | ev post-edit)
+has   "untrusted config: post-edit commands are skipped with a notice" 'not trusted' "$out"
+lacks "untrusted config: gofmt did not run" '$ gofmt' "$out"
+printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"x/ok.go","new_string":"x"},%s}' "$REPO" "$S" | ev pre-edit
+out=$(E "$S" | GATE_RC=1 ev gate stop)
+has   "untrusted config: the gate does not run; the user is told" 'not trusted' "$out"
+lacks "untrusted config: the gate did not block" '"decision": "block"' "$out"
+out=$(E "$S" | ev session-start)
+has   "session-start names the config and rule count (1 bash + 1 path + 1 refuse + 6 post + gate)" 'loaded, 10 rules' "$out"
+has   "session-start says commands are not trusted" 'NOT trusted' "$out"
+out=$(cd "$REPO" && ev selftest; cat "$ERR")
+has   "selftest fails an untrusted config" 'FAIL not trusted' "$out"
+out=$(cd "$REPO" && ev trust)
+has   "trust records the hash" 'recorded' "$out"
+[[ -s "$HOME/.claude/enforce-trusted.json" ]] && { pass=$((pass+1)); echo "ok   trust file written under the config home"; } || { fail=$((fail+1)); echo "FAIL no trust file"; }
+out=$(E "$S" | ev session-start)
+has   "session-start now says trusted" 'commands trusted' "$out"
+printf '\n' >> .claude/enforce.json
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/bad.go"},"tool_response":{}' | ev post-edit)
+has   "editing the config revokes trust (hash changed)" 'not trusted' "$out"
+(cd "$REPO" && ev trust >/dev/null)
+rm -f "$TMP"/enforce-gate-*
+
 echo "# pre-edit"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"'"$REPO"'/x/ok.go","old_string":"a","new_string":"// why\nx := 1"}' | ev pre-edit)
 has   "go comment refused (absolute path)" '"permissionDecision": "deny"' "$out"
@@ -176,6 +202,7 @@ echo "# gate: when=dirty"
 DIRTY="$TMP/dirty"; mkdir -p "$DIRTY/.claude" && cd "$DIRTY" && git init -q
 printf '{"gate":{"command":"exit 1","when":"dirty","on":["stop"]}}' > .claude/enforce.json
 printf 'a\n' > f.txt && git add -A && git -c user.email=t@t -c user.name=t commit -qm init
+(ev trust >/dev/null)
 S2='"session_id":"s2","scratchpad_dir":"'"$TMP"'"'
 printf 'untracked\n' > u.txt
 out=$(CWD="$DIRTY" E "$S2" | ev gate stop)
@@ -197,7 +224,22 @@ out=$(E "$S" | ev gate stop)
 exit2 "unparseable config blocks the stop"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go"},"tool_response":{}' | ev post-edit)
 has   "post-edit cannot block, so it reports the crash beside the result" '"decision": "block"' "$out"
-cp "$TMP/good.json" .claude/enforce.json
+cp "$TMP/good.json" .claude/enforce.json; (cd "$REPO" && ev trust >/dev/null)
+
+echo "# worktree"
+git -c user.email=t@t -c user.name=t commit -qam "track config" 2>/dev/null; git add -A; git -c user.email=t@t -c user.name=t commit -qm "track config" 2>/dev/null
+WT="$TMP/wt"; git worktree add -q "$WT" -b probe
+(cd "$WT" && ev trust >/dev/null)
+out=$(cd "$TMP" && CWD="$WT/x" E '"tool_name":"Edit","tool_input":{"file_path":"'"$WT"'/x/ok.go","old_string":"a","new_string":"// in the worktree"}' | ev pre-edit)
+has   "worktree: a subdirectory cwd resolves to the worktree root and its tracked config" '"permissionDecision": "deny"' "$out"
+has   "worktree: the refused path is relative to the worktree, not the main checkout" 'refused edit to x/ok.go' "$out"
+S3='"session_id":"s3","scratchpad_dir":"'"$TMP"'"'
+printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"x/ok.go","new_string":"x"},%s}' "$WT" "$S3" | ev pre-edit
+echo wt-dirty >> "$WT/x/ok.go"
+out=$(CWD="$WT" E "$S3" | GATE_RC=1 ev gate stop)
+has   "worktree: the gate runs in the worktree and blocks" '"decision": "block"' "$out"
+[[ -z "$(git -C "$REPO" status --porcelain)" ]] && { pass=$((pass+1)); echo "ok   worktree: the main checkout was not touched"; } || { fail=$((fail+1)); echo "FAIL main checkout dirty: $(git -C "$REPO" status --porcelain)"; }
+git worktree remove --force "$WT"
 
 echo "# selftest"
 out=$(cd "$REPO" && ev selftest; cat "$ERR")
@@ -211,7 +253,7 @@ printf '{"languages":{"go":{"paths":["**/*.go"],"post":["no-such-tool-xyz {file}
 out=$(cd "$REPO" && ev selftest; cat "$ERR")
 has   "selftest: missing tool FAILs" 'no-such-tool-xyz` not on PATH' "$out"
 has   "selftest: missing gate FAILs" 'no-such-gate.sh` not on PATH' "$out"
-cp "$TMP/good.json" .claude/enforce.json
+cp "$TMP/good.json" .claude/enforce.json; (cd "$REPO" && ev trust >/dev/null)
 
 echo "# scope"
 mv .claude/enforce.json "$HOME/.claude/enforce.json"

@@ -61,18 +61,27 @@ common refuse rules: `skills/configure/references/languages/`.
 ## Security
 
 `enforce.json` is code the repo runs on your machine: `post` and `gate` commands execute through
-`sh -c` the first time Claude edits a matching file or stops. That is the same power a hook in
-`.claude/settings.json` has, with one difference: Claude Code lists settings-file hooks in its
-workspace trust dialog, and it does not list `enforce.json`. Before working in a repo you did not
-write, read its `.claude/enforce.json` as you would its Makefile. The `configure` skill reads an
-existing one aloud before it runs anything. Placeholders (`{file}`, `{root}`, ...) are
-shell-quoted, so a file name cannot inject into a command.
+`sh -c`. So a project config's commands run only after you have trusted that exact file:
+
+```
+python3 hooks/enforce.py trust      # from the repo; records the file's sha256 in ~/.claude/enforce-trusted.json
+```
+
+Until then the refuse rules (regexes) apply and the commands are skipped with a notice in the
+transcript and at session start. Any edit to the file revokes trust. A user-scope config
+(`~/.claude/enforce.json`) is yours and needs no trust step. Read a repo's `enforce.json` as you
+would its Makefile before trusting it; the `configure` skill prints the commands before it asks.
+Placeholders (`{file}`, `{root}`, ...) are shell-quoted, so a file name cannot inject into a
+command.
+
+Every session starts with one line: which config loaded, how many rules, trusted or not. If the
+line is missing, the plugin is not running.
 
 ## Prove it
 
 ```
 python3 hooks/enforce.py selftest     # every refuse rule fires on its selftest line; every tool exists; the gate is runnable; timeouts fit the budget
-tests/verify.sh                       # black-box: 60 assertions, synthetic hook events through the real script, no model
+tests/verify.sh                       # black-box: 76 assertions, synthetic hook events through the real script, no model
 claude plugin eval . --scaffold --allow-tools Edit Write Read Glob   # live: Claude tries the forbidden edit and is refused
 ```
 
