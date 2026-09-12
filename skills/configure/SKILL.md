@@ -17,7 +17,9 @@ Produce a bundle that makes the rules hold whether or not Claude remembers them,
 hard the harness enforces each one. Prose is the last resort, not the first.
 
 Read `references/ladder.md` first. Every rule you place gets a rung on that ladder, and the
-coverage table at the end names the rung.
+coverage table at the end names the rung. When the ask is a behaviour or a workflow rather
+than a rule ("Claude should review X before Y", "watch the build"), decide what to make with
+`references/what-to-create.md` before touching a file.
 
 ## 0. Scope
 
