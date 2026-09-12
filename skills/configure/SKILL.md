@@ -8,6 +8,7 @@ description: >
   check, gate) or, when nothing mechanical can hold it, as one prose line that is labelled as
   such; then proven. The first run in a repo does the same for every rule that already exists.
   Also: "audit my Claude config", "set up .claude for this repo", "hooks for Go/TS".
+disable-model-invocation: true
 argument-hint: "\"<rule in your words>\"  |  first-run [project|user]  |  audit"
 allowed-tools:
   - Read
@@ -38,7 +39,7 @@ rule ("review X before Y", "watch the build"), decide what to make with
 
 ## The loop: one rule
 
-Runs whenever a rule appears, whether the user invoked the skill or just said the rule.
+Runs when the user invokes it with the rule: `/enforce:configure "<rule>"`. Never on its own.
 
 1. **Say it back in one line**, in the user's words. That line is the `reason` Claude will read
    when refused, and the row in the ledger.
