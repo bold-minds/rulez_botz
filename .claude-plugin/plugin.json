@@ -1,0 +1,17 @@
+{
+  "name": "enforce",
+  "version": "0.1.0",
+  "description": "Language-specific coding rules as harness enforcement, not prose. One config file per repo (or per user) drives PreToolUse refusals, PostToolUse checks, and a Stop/TaskCompleted gate. The configure skill audits a repo, proposes the bundle ranked by enforcement strength, writes it, and proves it with a self-test.",
+  "author": {
+    "name": "Bold Minds"
+  },
+  "license": "MIT",
+  "keywords": [
+    "hooks",
+    "quality-gates",
+    "linting",
+    "enforcement",
+    "go",
+    "typescript"
+  ]
+}

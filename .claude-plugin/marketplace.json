@@ -1,0 +1,15 @@
+{
+  "name": "enforce",
+  "description": "Claude Code enforcement: language rules as hooks, gates, and deny rules, generated per repo and proven by a self-test.",
+  "owner": {
+    "name": "Bold Minds"
+  },
+  "plugins": [
+    {
+      "name": "enforce",
+      "description": "Language-specific coding rules as harness enforcement. A configure skill audits a repo, writes .claude/enforce.json plus rules and deny rules, and the plugin's hooks enforce it on every edit, every Bash call, and before Claude says done.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}
