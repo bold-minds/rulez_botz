@@ -10,7 +10,7 @@ model, holds it:
 | :-- | :-- | :-- |
 | 1 | `permissions.deny` | written by the `configure` skill for rules that must hold with the plugin off |
 | 2 | `PreToolUse` hook | `pre-edit` refuses forbidden added lines and forbidden new paths per language; `pre-bash` refuses forbidden commands |
-| 3 | `Stop` / `TaskCompleted` hook | `gate` runs the repo's gate before Claude may stop or close a task, whenever the tree changed since the last green run |
+| 3 | `Stop` / `TaskCompleted` hook | `gate` runs the repo's gate before Claude may stop or close a task, once per change to the tree; a red gate blocks the stop and tells Claude why |
 | 4 | `PostToolUse` hook | `post-edit` runs the language's formatter / vet / lint on the touched file and attaches what failed to the tool result |
 | 5 | LSP plugin | `configure` installs the official code-intelligence plugin per language |
 | 10 | `.claude/rules/<lang>.md` with `paths:` | `configure` writes the rules no regex can hold, scoped so they cost nothing otherwise |
@@ -72,14 +72,13 @@ shell-quoted, so a file name cannot inject into a command.
 
 ```
 python3 hooks/enforce.py selftest     # every refuse rule fires on its selftest line; every tool exists; the gate is runnable; timeouts fit the budget
-tests/verify.sh                       # black-box: 38 assertions, synthetic hook events through the real script, no model
+tests/verify.sh                       # black-box: 60 assertions, synthetic hook events through the real script, no model
 claude plugin eval . --scaffold --allow-tools Edit Write Read Glob   # live: Claude tries the forbidden edit and is refused
 ```
 
-Mutants killed by `tests/verify.sh` (each a one-line change to a copy of `enforce.py`): drop
-`unless`; ignore `failOnOutput`; drop the gate `env`; hardcode `tailLines`; govern files outside
-the project; check whole Write content instead of added lines; drop the `~/.claude` fallback;
-never skip an unchanged tree. 8/8.
+Mutants killed by `tests/verify.sh`, each a one-line change to a copy of `enforce.py`: the
+list is in the CHANGELOG. 25/25 across two review rounds. A crash in the script is a killed
+mutant too: every failure fails closed.
 
 `claude plugin eval` runs each case in a sandbox with only the plugin loaded; the case's own
 scaffold writes the `enforce.json` it tests against. It proves the plugin's hooks fire in a live

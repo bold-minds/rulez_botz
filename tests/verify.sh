@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
 # Black-box test of hooks/enforce.py: a throwaway repo, a config, and synthetic
 # hook events piped in exactly as Claude Code would send them. Asserts on the
-# JSON the script prints and the exit code it returns. No model involved.
-# Every assertion names a substring that must appear (or, for silence, checks
-# the output is empty); there is no assertion that cannot fail.
+# JSON the script prints, its stderr, and its exit code. No model involved.
+# `silent` means: exit 0, nothing on stdout, nothing on stderr. A crash is never
+# mistaken for an allow.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 PY="${ENFORCE_PY:-$HERE/hooks/enforce.py}"   # override to point the suite at a mutant
 TMP="$(mktemp -d)"
 export HOME="$TMP/home"; mkdir -p "$HOME/.claude"
+unset CLAUDE_CONFIG_DIR CLAUDE_PROJECT_DIR
 trap 'rm -rf "$TMP"' EXIT
 fail=0; pass=0
+ERR="$TMP/stderr"; RCF="$TMP/rc"; RC=0
+rc() { cat "$RCF" 2>/dev/null || echo 0; }
 
 has()    { [[ "$3" == *"$2"* ]] && { pass=$((pass+1)); echo "ok   $1"; } || { fail=$((fail+1)); echo "FAIL $1"; echo "     wanted: $2"; echo "     got: ${3:0:400}"; }; }
 lacks()  { [[ "$3" != *"$2"* ]] && { pass=$((pass+1)); echo "ok   $1"; } || { fail=$((fail+1)); echo "FAIL $1"; echo "     must not contain: $2"; echo "     got: ${3:0:400}"; }; }
-silent() { [[ -z "$2" ]] && { pass=$((pass+1)); echo "ok   $1"; } || { fail=$((fail+1)); echo "FAIL $1"; echo "     expected no output, got: ${2:0:400}"; }; }
+silent() { [[ -z "$2" && $(rc) -eq 0 && ! -s "$ERR" ]] && { pass=$((pass+1)); echo "ok   $1"; } || { fail=$((fail+1)); echo "FAIL $1"; echo "     expected exit 0 and no output; exit=$(rc) stdout=${2:0:200} stderr=$(head -c 200 "$ERR")"; }; }
+exit2()  { [[ $(rc) -eq 2 ]] && { pass=$((pass+1)); echo "ok   $1"; } || { fail=$((fail+1)); echo "FAIL $1 (exit $(rc), stderr: $(head -c 200 "$ERR"))"; }; }
 
-REPO="$TMP/repo"; mkdir -p "$REPO" && cd "$REPO" && git init -q && mkdir -p .claude x docs
+REPO="$TMP/repo"; mkdir -p "$REPO" && cd "$REPO" && git init -q && mkdir -p .claude x docs sub
 cat > .claude/enforce.json <<'JSON'
 {
   "version": 1,
-  "gate": {"command": "./gate.sh", "env": {"GATE_RC_FROM_ENV": "7"}, "on": ["stop", "task"], "tailLines": 2},
+  "gate": {"command": "./gate.sh", "env": {"GATE_RC_FROM_ENV": "7"}, "tailLines": 2},
   "bash": {"refuse": [{"pattern": "\\bsed\\s+(-[a-zA-Z]*i|--in-place)", "reason": "no in-place edits", "selftest": "sed -i 's/a/b/' f"}]},
   "paths": {"refuse": [{"glob": "**/*.md", "unless": ["docs/**"], "reason": "markdown only under docs/", "selftest": "notes/x.md"}]},
   "languages": {
@@ -29,16 +33,17 @@ cat > .claude/enforce.json <<'JSON'
       "exclude": ["**/vendor/**"],
       "roots": ["go.mod"],
       "refuse": [{"pattern": "^\\s*//", "unless": "^\\s*//go:", "reason": "no comments in Go", "selftest": "// explain", "selftestAllowed": "//go:embed x"}],
-      "post": [{"run": "gofmt -l {file}", "failOnOutput": true}]
+      "post": [{"run": "gofmt -l {file}", "failOnOutput": true, "timeout": 30}]
     },
     "web": {
-      "paths": ["site/**/*.{ts,svelte}"],
+      "paths": ["site/**/*.{ts,svelte}", "site/**/[ab].vue"],
       "roots": ["package.json"],
       "post": [
         {"run": "cd {root} && echo ROOT=$(basename \"$PWD\") PKG={pkg} && exit 5", "timeout": 30},
         {"run": "echo passing-output", "failOnOutput": false, "timeout": 30},
         {"run": "echo noise-on-stderr >&2", "failOnOutput": true, "timeout": 30},
-        {"run": "exit 3", "timeout": 30}
+        {"run": "exit 3", "timeout": 30},
+        {"run": "sleep 3", "timeout": 1}
       ]
     }
   }
@@ -48,19 +53,20 @@ cat > gate.sh <<'SH'
 #!/bin/sh
 echo "gate line 1"; echo "gate line 2"; echo "gate line 3"
 [ -n "${GATE_RC_FROM_ENV:-}" ] && echo "env reached the gate"
+[ -n "${GATE_WRITES:-}" ] && echo artifact > coverage.out
 exit "${GATE_RC:-0}"
 SH
 chmod +x gate.sh
 printf 'package x\n\nfunc F() int { return 1 }\n' > x/ok.go
 printf 'package x\n\nfunc   F() int {return 1}\n' > x/bad.go
 printf 'package x\n\n// old comment\nfunc G() {}\n' > x/legacy.go
-mkdir -p site/mod/inner && printf '{}' > site/mod/package.json && printf '' > site/mod/inner/a.ts
+printf 'package x\n' > x/existing.md.go
+mkdir -p site/mod/inner && printf '{}' > site/mod/package.json && printf '' > site/mod/inner/a.ts && printf '' > site/mod/inner/a.vue && printf '' > site/mod/inner/c.vue
 git add -A && git -c user.email=t@t -c user.name=t commit -qm init
 
-ev() { python3 "$PY" "$@"; }
-E() { # event-json-body...  -> adds cwd so the script resolves the project like Claude Code would
-  printf '{"cwd":"%s",%s}' "$REPO" "$1"
-}
+ev()  { python3 "$PY" "$@" 2>"$ERR"; echo $? > "$RCF"; }
+E()   { printf '{"cwd":"%s",%s}' "${CWD:-$REPO}" "$1"; }   # every real event carries cwd
+S='"session_id":"s1","scratchpad_dir":"'"$TMP"'"'
 
 echo "# pre-edit"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"'"$REPO"'/x/ok.go","old_string":"a","new_string":"// why\nx := 1"}' | ev pre-edit)
@@ -78,14 +84,32 @@ out=$(E '"tool_name":"Write","tool_input":{"file_path":"x/legacy.go","content":"
 has   "Write that adds a violating line is refused" 'new comment' "$out"
 out=$(E '"tool_name":"Write","tool_input":{"file_path":"'"$TMP"'/scratch/notes.go","content":"// outside the project"}' | ev pre-edit)
 silent "a file outside the project is not governed" "$out"
+mkdir -p "$TMP/repo2/x"; out=$(E '"tool_name":"Write","tool_input":{"file_path":"'"$TMP"'/repo2/x/n.go","content":"// sibling dir sharing the prefix"}' | ev pre-edit)
+silent "a sibling directory whose name starts with the project's is outside" "$out"
 out=$(E '"tool_name":"Write","tool_input":{"file_path":"x/a.ts","content":"// fine in ts"}' | ev pre-edit)
 silent "another language is untouched" "$out"
+out=$(cd "$TMP" && CWD="$REPO/sub" E '"tool_name":"Edit","tool_input":{"file_path":"'"$REPO"'/x/ok.go","old_string":"a","new_string":"// after cd"}' | ev pre-edit)
+has   "the event's cwd, in a subdirectory after a Bash cd, still finds the repo config (process cwd elsewhere)" '"permissionDecision": "deny"' "$out"
 
 echo "# paths"
 out=$(E '"tool_name":"Write","tool_input":{"file_path":"notes/x.md","content":"# hi"}' | ev pre-edit)
 has   "markdown outside docs refused" 'markdown only under docs/' "$out"
 out=$(E '"tool_name":"Write","tool_input":{"file_path":"docs/x.md","content":"# hi"}' | ev pre-edit)
 silent "markdown under docs allowed (unless list)" "$out"
+printf '# old\n' > notes.md; git add notes.md; git -c user.email=t@t -c user.name=t commit -qm md
+out=$(E '"tool_name":"Write","tool_input":{"file_path":"notes.md","content":"# rewritten"}' | ev pre-edit)
+silent "paths.refuse applies to creation only: rewriting an existing file is allowed" "$out"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"other.md","old_string":"a","new_string":"b"}' | ev pre-edit)
+silent "paths.refuse does not apply to Edit" "$out"
+
+echo "# globs"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"site/mod/inner/a.vue"},"tool_response":{}' | ev post-edit)
+has   "[ab] matches a.vue" 'checks failed on site/mod/inner/a.vue' "$out"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"site/mod/inner/c.vue"},"tool_response":{}' | ev post-edit)
+silent "[ab] does not match c.vue" "$out"
+printf '' > site/mod/inner/b.svelte
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"site/mod/inner/b.svelte"},"tool_response":{}' | ev post-edit)
+has   "{ts,svelte}: the second alternative matches" 'checks failed on site/mod/inner/b.svelte' "$out"
 
 echo "# pre-bash"
 out=$(E '"tool_name":"Bash","tool_input":{"command":"sed -i s/a/b/ x/ok.go"}' | ev pre-bash)
@@ -105,42 +129,98 @@ has   "{root} is the nearest package.json and {pkg} is relative to it" 'ROOT=mod
 lacks "failOnOutput ignores stderr" 'noise-on-stderr' "$out"
 has   "non-zero exit fails without failOnOutput" '$ exit 3\n(exit 3, no output)' "$out"
 lacks "failOnOutput:false with output and exit 0 is not a failure" 'passing-output' "$out"
+has   "a check past its timeout is reported as timed out" 'timed out after 1s' "$out"
 
-echo "# gate"
-S='"session_id":"s1","scratchpad_dir":"'"$TMP"'"'
+echo "# gate: when=changed (default)"
+out=$(E "$S" | GATE_RC=1 ev gate stop)
+silent "nothing touched yet this session: the gate does not run (red would have blocked)" "$out"
+printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"},%s}' "$REPO" "$S" | ev pre-bash
 out=$(E "$S" | GATE_RC=0 ev gate stop)
-silent "green gate is silent" "$out"
+silent "touched (a Bash ran) + green gate: silent" "$out"
 out=$(E "$S" | GATE_RC=1 ev gate stop)
 silent "unchanged tree after a green run: gate skipped even if it would be red now" "$out"
 echo dirty >> x/ok.go
+printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"x/ok.go","new_string":"x"},%s}' "$REPO" "$S" | ev pre-edit
 out=$(E "$S" | GATE_RC=1 ev gate stop)
-has   "changed tree + red gate blocks the stop" '"decision": "block"' "$out"
+has   "edited + red gate blocks the stop" '"decision": "block"' "$out"
 has   "reason carries only tailLines of output" 'gate line 3' "$out"
 lacks "tailLines drops the earlier lines" 'gate line 1' "$out"
 has   "gate env reaches the command" 'env reached the gate' "$out"
 out=$(E "$S"',"stop_hook_active":true' | GATE_RC=1 ev gate stop)
-has   "still red on the retry: still blocked (the cap is Claude Code's, not ours)" '"decision": "block"' "$out"
-out=$(E "$S" | GATE_RC=0 ev gate stop)
-silent "changed tree + green gate is silent and records the fingerprint" "$out"
+silent "red, then a Stop with no edit in between: the gate spoke once, Claude may stop" "$out"
+printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"x/ok.go","new_string":"y"},%s}' "$REPO" "$S" | ev pre-edit
+echo more >> x/ok.go
 out=$(E "$S" | GATE_RC=1 ev gate stop)
-silent "same tree again: skipped" "$out"
-err=$(E '"task_id":"t1","task_subject":"x"' | GATE_RC=1 ev gate task 2>&1 >/dev/null); rc=$?
-[[ $rc -eq 2 ]] && { pass=$((pass+1)); echo "ok   task: red gate exits 2 (task is not run through the fingerprint of the last stop)"; } || { fail=$((fail+1)); echo "FAIL task gate exit $rc: $err"; }
-has   "task: refusal carries the reason on stderr" 'gate is red' "$err"
+has   "edit again while red: the gate runs and blocks again" '"decision": "block"' "$out"
+printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"x/ok.go","new_string":"z"},%s}' "$REPO" "$S" | ev pre-edit
+out=$(E "$S" | GATE_RC=0 ev gate stop)
+silent "touched but tree unchanged since the last run: skipped without running" "$out"
+git checkout -q x/ok.go
+printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"x/ok.go","new_string":"z"},%s}' "$REPO" "$S" | ev pre-edit
+out=$(E "$S" | GATE_RC=0 GATE_WRITES=1 ev gate stop)
+silent "green gate that writes coverage.out is silent" "$out"
+printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"},%s}' "$REPO" "$S" | ev pre-bash
+out=$(E "$S" | GATE_RC=1 ev gate stop)
+silent "the gate's own output file does not count as a change (fingerprint taken after the run)" "$out"
+rm -f coverage.out
+printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"},%s}' "$REPO" "$S" | ev pre-bash
+echo dirty >> x/ok.go
+out=$(E "$S" | GATE_RC=1 ev gate task)
+exit2 "task: red gate exits 2"
+has   "task: refusal carries the reason on stderr" 'gate is red' "$(cat "$ERR")"
 out=$(E "$S" | GATE_RC=1 ev gate other)
 silent "an event not in gate.on is ignored" "$out"
+git checkout -q x/ok.go
+
+echo "# gate: when=dirty"
+DIRTY="$TMP/dirty"; mkdir -p "$DIRTY/.claude" && cd "$DIRTY" && git init -q
+printf '{"gate":{"command":"exit 1","when":"dirty","on":["stop"]}}' > .claude/enforce.json
+printf 'a\n' > f.txt && git add -A && git -c user.email=t@t -c user.name=t commit -qm init
+S2='"session_id":"s2","scratchpad_dir":"'"$TMP"'"'
+printf 'untracked\n' > u.txt
+out=$(CWD="$DIRTY" E "$S2" | ev gate stop)
+silent "dirty: an untracked file alone does not run the gate" "$out"
+echo b >> f.txt
+out=$(CWD="$DIRTY" E "$S2" | ev gate stop)
+has   "dirty: a modified tracked file runs it" '"decision": "block"' "$out"
+out=$(CWD="$DIRTY" E "$S2" | ev gate task)
+silent "dirty: on=[stop] means TaskCompleted is ignored" "$out"
+cd "$REPO"
+
+echo "# fail closed"
+cp .claude/enforce.json "$TMP/good.json"; printf '{"languages":{"go":{"paths":["**/*.go"],"refuse":[{"pattern":"(","reason":"bad regex"}]}}}' > .claude/enforce.json
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"b"}' | ev pre-edit)
+exit2 "a broken regex blocks the edit instead of allowing it"
+has   "the block names the error" 'unterminated subpattern' "$(cat "$ERR")"
+printf '{bad json' > .claude/enforce.json
+out=$(E "$S" | ev gate stop)
+exit2 "unparseable config blocks the stop"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go"},"tool_response":{}' | ev post-edit)
+has   "post-edit cannot block, so it reports the crash beside the result" '"decision": "block"' "$out"
+cp "$TMP/good.json" .claude/enforce.json
 
 echo "# selftest"
-out=$(cd "$REPO" && CLAUDE_PROJECT_DIR="$REPO" ev selftest 2>&1); rc=$?
-has   "selftest passes on this config" 'RESULT: PASS' "$out"
-[[ $rc -eq 0 ]] && { pass=$((pass+1)); echo "ok   selftest exit 0"; } || { fail=$((fail+1)); echo "FAIL selftest exit $rc"; }
+out=$(cd "$REPO" && ev selftest; cat "$ERR")
+has   "selftest passes the suite's config" 'RESULT: PASS' "$out"
 has   "selftest proves the unless line" 'unless' "$out"
+printf '{"languages":{"go":{"paths":["**/*.go"],"post":[{"run":"gofmt -l {file}","timeout":200},{"run":"go vet","timeout":200}]}},"gate":{"command":"./gate.sh","timeout":9999}}' > .claude/enforce.json
+out=$(cd "$REPO" && ev selftest; cat "$ERR")
+has   "selftest: post timeouts over the budget FAIL" 'post timeouts sum to 400s' "$out"
+has   "selftest: gate timeout over the budget FAIL" 'gate: timeout 9999s' "$out"
+printf '{"languages":{"go":{"paths":["**/*.go"],"post":["no-such-tool-xyz {file}"]}},"gate":{"command":"./no-such-gate.sh"}}' > .claude/enforce.json
+out=$(cd "$REPO" && ev selftest; cat "$ERR")
+has   "selftest: missing tool FAILs" 'no-such-tool-xyz` not on PATH' "$out"
+has   "selftest: missing gate FAILs" 'no-such-gate.sh` not on PATH' "$out"
+cp "$TMP/good.json" .claude/enforce.json
 
 echo "# scope"
 mv .claude/enforce.json "$HOME/.claude/enforce.json"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// c"}' | ev pre-edit)
 has   "user-scope ~/.claude/enforce.json is the fallback" '"permissionDecision": "deny"' "$out"
-rm "$HOME/.claude/enforce.json"
+mkdir -p "$TMP/cfghome"; mv "$HOME/.claude/enforce.json" "$TMP/cfghome/enforce.json"
+out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// c"}' | CLAUDE_CONFIG_DIR="$TMP/cfghome" ev pre-edit)
+has   "CLAUDE_CONFIG_DIR replaces ~/.claude for the user scope" '"permissionDecision": "deny"' "$out"
+rm "$TMP/cfghome/enforce.json"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// c"}' | ev pre-edit)
 silent "no config anywhere: every event is a no-op" "$out"
 

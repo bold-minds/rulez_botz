@@ -53,18 +53,29 @@ the session scratchpad or another checkout is never governed.
 `command` runs from the project root through `sh -c` with `env` added. `on`: any of `stop`,
 `task`; default both. `when`:
 
-- `changed` (default): the gate runs when the tree differs from the last **green** run in this
-  session (tracked changes by content, untracked files by name, size and mtime). A turn that
-  edited nothing does not re-run the gate; the first Stop after any edit does.
+- `changed` (default): the gate runs when both hold: an Edit, Write or Bash call has happened
+  since the gate last ran (so a turn that only answers a question never runs it, and neither
+  does the first Stop of a session with no edits), and the tree's fingerprint differs from the
+  one taken after that last run (tracked changes by content, untracked files by name, size and
+  mtime; the fingerprint is taken **after** the run, so a gate that writes coverage files or
+  caches does not make the tree look changed). Outside a git repo there is no fingerprint and
+  the gate runs whenever something was touched.
 - `dirty`: runs whenever tracked files are modified (`git status` without untracked).
 - `always`: every Stop and every task completion.
 
 On Stop a red gate returns `decision: "block"` with the last `tailLines` of output and Claude
-keeps working. That repeats on every Stop while the gate is red; Claude Code itself stops
-re-running after eight consecutive blocks (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`). On
-TaskCompleted a red gate exits 2 with the same excerpt on stderr and the task stays open.
-`TaskCompleted` fires for every task Claude marks done, including small checklist items; if the
-gate is slow, set `"on": ["stop"]`.
+keeps working. The gate speaks once per change: if Claude then stops again without editing,
+it may stop, and the transcript holds the reason it was given. Edit again and the gate runs
+again. A repo that is red before Claude touches it therefore costs one gate run per edit
+batch, not one per Stop. (Claude Code's own eight-consecutive-block cap,
+`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`, is never reached by this design.) On TaskCompleted a red
+gate exits 2 with the same excerpt on stderr and the task stays open. `TaskCompleted` fires for
+every task Claude marks done, including small checklist items; if the gate is slow, set
+`"on": ["stop"]`.
+
+A config that cannot be read (bad JSON, a bad regex, a rule missing `reason`) fails **closed**:
+`pre-edit`, `pre-bash` and `gate` exit 2 with the error, `post-edit` reports it beside the tool
+result. A typo in `enforce.json` blocks edits until it is fixed; it never silently allows them.
 
 `timeout` is capped at 3500 s (the hook's own budget is 3600 s; a hook that reaches its budget
 is cancelled and renders no decision, which would read as green).
@@ -112,9 +123,12 @@ The plugin's own, not gitignore and not Claude Code's `paths:` frontmatter:
 | `*` | anything within one path segment |
 | `?` | one character |
 | `{a,b}` | either (one level; no nesting) |
-| `[abc]` | one of the characters |
+| `[abc]` | one of the characters (a regex class: `[a-z]` works, `[!abc]` is not negation, use `[^abc]`) |
 
 A bare `*.go` matches only at the root. `src/**` matches files under `src/`, not `src` itself.
+The project is the git top level of the event's `cwd` (the worktree root inside a worktree), so
+a Bash `cd` into a subdirectory does not change which config is read; `~/.claude` honours
+`CLAUDE_CONFIG_DIR`.
 When the skill mirrors a language's globs into a `rules/<lang>.md` `paths:` field, it writes the
 `**/*.ext` form, which means the same thing in both.
 

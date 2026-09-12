@@ -7,22 +7,45 @@
 - Rules reach only files under the project (the event's `cwd`, so a worktree is judged in the
   worktree); a scratchpad write is never governed.
 - `refuse` rules judge added lines only: a Write that keeps an old violation but adds none passes.
-- `gate.when: changed` (default) re-runs the gate only when the tree differs from the last green
-  run; a Stop after a turn with no edits does not run it. No early release: a red gate blocks
-  every Stop until Claude Code's own eight-block cap.
+- `gate.when: changed` (default) runs the gate once per change: after an Edit/Write/Bash call,
+  when the tree's post-run fingerprint differs. A red gate blocks the stop once and says why;
+  the next edit runs it again.
 - `failOnOutput` reads stdout only; timeouts are clamped under the hook budget and `selftest`
   fails a config that would exceed it.
 - `selftest` subcommand proving every refuse rule, tool, gate, and budget in a config.
 - `configure` skill: audit (an existing `enforce.json` is read aloud first), detect, ask once,
   write the bundle, prove it, coverage table.
 - Language catalogs: Go, TypeScript, Svelte, Python.
-- `tests/verify.sh`: 38 black-box assertions. Mutants killed, one line each: drop `unless`;
-  ignore `failOnOutput`; drop gate `env`; hardcode `tailLines`; govern files outside the project;
-  check whole Write content; drop the `~/.claude` fallback; never skip an unchanged tree. 8/8.
+- `tests/verify.sh`: 60 black-box assertions. First-round mutants killed, one line each: drop
+  `unless`; ignore `failOnOutput`; drop gate `env`; hardcode `tailLines`; govern files outside
+  the project; check whole Write content; drop the `~/.claude` fallback; never skip an unchanged
+  tree. 8/8. Second round below.
 - `evals/go-comment-refused`: 3 runs with the plugin, 3 without. With 1.00, without 0.00,
   Δ +1.00, $0.61. Without the plugin Claude added the comment every time.
 
-### Adversarial review, same day
+### Second adversarial review, same day
+
+Thirteen findings. Fixed: the project is now the git top level of the event's `cwd`, so a Bash
+`cd` into a subdirectory no longer loses the config (was a blocker: every rung silently off
+for the rest of the session); a broken config or a crash fails closed (exit 2, or a block
+beside the result for post-edit) instead of allowing; the gate fingerprint is taken after the
+run, so a gate that writes files does not re-trigger itself; the gate runs only after an Edit,
+Write or Bash call has happened since its last run, so a question-answer turn and the first
+Stop of a session never run it, and a red-from-the-start repo costs one run per edit batch;
+`silent` assertions now also require exit 0 and empty stderr; `when: dirty`, `on`, `[abc]`,
+`{a,b}`, the timeout clamp, the selftest budget and tool checks, `CLAUDE_CONFIG_DIR`, and the
+subdirectory-cwd case each have an assertion. Tests: 60 assertions. Mutants, one line each,
+all killed: ignore the event cwd; apply `paths.refuse` to existing files; treat `[ab]` as
+literal; keep only the first `{a,b}` alternative; `which()` always true; drop the timeout
+clamp; loosen the budget check ×10; `dirty` counting untracked files; ignore `gate.on`; drop
+`git diff` from the fingerprint; crash instead of allow on an outside path; prefix match without
+the `/`; fingerprint before the run; drop the touched check; exit 1 on crash; ignore
+`failOnOutput`; ignore `CLAUDE_CONFIG_DIR`. 17/17, plus the first round's 8.
+
+Documented, not built: non-git projects under `when: changed` run the gate whenever something
+was touched; `[!abc]` is not negation. Version: evals ran on Claude Code 2.1.270.
+
+### First adversarial review, same day
 
 Seventeen findings from a fresh-context reviewer against the docs; the two blockers (project
 rules reaching the scratchpad; `when: dirty` degrading to every-Stop when any untracked file

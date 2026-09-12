@@ -25,7 +25,7 @@ import sys
 import tempfile
 import time
 
-HOME = os.path.expanduser("~")
+CONFIG_HOME = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
 POST_EDIT_BUDGET = 290   # hooks.json gives post-edit 300s; a hook that hits its timeout renders no decision
 GATE_BUDGET = 3500       # hooks.json gives gate 3600s; same reason
 DEFAULT_CHECK_TIMEOUT = 60
@@ -43,11 +43,22 @@ def norm(path):
 
 
 def project_dir(ev):
-    return norm(ev.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    # The event's cwd follows Claude: a worktree root after EnterWorktree, and
+    # the new directory after a Bash `cd`. The project is that directory's git
+    # top level (the worktree's own root, inside a worktree), so a `cd` into a
+    # subdirectory does not lose the config. Outside git: CLAUDE_PROJECT_DIR, else cwd.
+    cwd = norm(ev.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    try:
+        p = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
+        if p.returncode == 0 and p.stdout.strip():
+            return norm(p.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return norm(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
 
 
 def load_config(project):
-    for base, scope in ((os.path.join(project, ".claude"), "project"), (os.path.join(HOME, ".claude"), "user")):
+    for base, scope in ((os.path.join(project, ".claude"), "project"), (CONFIG_HOME, "user")):
         path = os.path.join(base, "enforce.json")
         if os.path.isfile(path):
             with open(path) as f:
@@ -324,6 +335,30 @@ def state_file(ev, project):
     return os.path.join(base, f"enforce-gate-{key}")
 
 
+def read_state(sf):
+    try:
+        with open(sf) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(sf, state):
+    with open(sf, "w") as f:
+        json.dump(state, f)
+
+
+def mark_touched(ev, project):
+    # Called from pre-edit and pre-bash: something may have changed the tree
+    # since the gate last spoke. The gate runs on the next Stop only if this is
+    # set AND the tree's fingerprint differs from the last run's.
+    sf = state_file(ev, project)
+    state = read_state(sf)
+    if not state.get("touched"):
+        state["touched"] = True
+        write_state(sf, state)
+
+
 def gate(cfg, ev, project, mode):
     g = cfg.get("gate")
     if not g or not g.get("command"):
@@ -332,21 +367,27 @@ def gate(cfg, ev, project, mode):
         return
     when = g.get("when", "changed")
     sf = state_file(ev, project)
-    fp = None
+    state = read_state(sf)
     if when == "changed":
+        # Nothing has been edited or run since the gate last spoke: it has
+        # nothing new to say. A turn that only answers a question never runs it.
+        if not state.get("touched"):
+            return
         fp = tree_fingerprint(project)
-        if fp and os.path.isfile(sf):
-            with open(sf) as f:
-                if f.read().strip() == fp:
-                    return
+        if fp and fp == state.get("fingerprint"):
+            state["touched"] = False
+            write_state(sf, state)
+            return
     elif when == "dirty" and not tracked_dirty(project):
         return
 
     rc, out, err = run(g["command"], project, g.get("env"), min(g.get("timeout", GATE_BUDGET), GATE_BUDGET))
+    if when == "changed":
+        # Fingerprint taken after the run: a gate that writes coverage files or
+        # caches must not make the tree look changed on the next Stop.
+        state = {"touched": False, "fingerprint": tree_fingerprint(project), "rc": rc}
+        write_state(sf, state)
     if rc == 0:
-        if fp:
-            with open(sf, "w") as f:
-                f.write(fp)
         return
     excerpt = tail(out + err, g.get("tailLines", 60))
     reason = f"enforce: the gate is red (`{g['command']}` exited {rc}). Fix it before you are done.\n\n{excerpt}"
@@ -495,8 +536,10 @@ def main():
         return
     log(f"{event} tool={ev.get('tool_name')} cfg={cfg['_path']} project={project}")
     if event == "pre-edit":
+        mark_touched(ev, project)
         pre_edit(cfg, ev, project)
     elif event == "pre-bash":
+        mark_touched(ev, project)
         pre_bash(cfg, ev)
     elif event == "post-edit":
         post_edit(cfg, ev, project)
@@ -507,5 +550,22 @@ def main():
         sys.exit(64)
 
 
+def fail_closed(event, exc):
+    # A broken config or a crash must not read as "allowed". Exit 2 blocks on
+    # PreToolUse, Stop and TaskCompleted; PostToolUse cannot block, so it
+    # reports the crash beside the tool result instead.
+    msg = f"enforce: {event} failed ({type(exc).__name__}: {exc}). Fix .claude/enforce.json or the plugin before continuing."
+    if event == "post-edit":
+        print(json.dumps({"decision": "block", "reason": msg}))
+        sys.exit(0)
+    sys.stderr.write(msg + "\n")
+    sys.exit(2)
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 - every failure must fail closed
+        fail_closed(sys.argv[1] if len(sys.argv) > 1 else "?", exc)

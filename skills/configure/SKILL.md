@@ -8,7 +8,19 @@ description: >
   project. Trigger on: "enforce", "make Claude always", "stop Claude from", "coding standards",
   "quality gate", "hooks for Go/TS", "set up .claude for this repo", "audit my Claude config".
 argument-hint: "[project|user] [languages...]"
-allowed-tools: Read, Glob, Grep, Bash(python3 *), Bash(claude plugin *), Bash(git status *), Bash(git ls-files *), Bash(ls *), Bash(cat *), Write, Edit, AskUserQuestion
+allowed-tools:
+  - Read
+  - Glob
+  - Grep
+  - "Bash(python3 *)"
+  - "Bash(claude plugin *)"
+  - "Bash(git status *)"
+  - "Bash(git ls-files *)"
+  - "Bash(ls *)"
+  - "Bash(cat *)"
+  - Write
+  - Edit
+  - AskUserQuestion
 ---
 
 # enforce: configure
@@ -87,6 +99,8 @@ One `AskUserQuestion` round (multi-select where sensible), nothing more:
    and let them choose. For a kept gate: its env (e.g. `GATE_BASE=origin/main` for delta mode)
    and whether it runs on Stop, on TaskCompleted, or both. Never propose thresholds; whoever
    owns the gate owns those.
+5. Which CLAUDE.md sentences to replace with a pointer once a hook, deny rule, or gate holds
+   them (step 4.5). Deleting is part of this one round, not a second question later.
 
 If the user has already given all of this in the prompt, skip the question.
 
@@ -111,9 +125,9 @@ In this order. Every file is plain and readable; nothing is minified or generate
    run `claude plugin install <name>@claude-plugins-official` and check the binary
    (`gopls`, `typescript-language-server`, `pyright-langserver`, ...) is on PATH; if not, print
    the install command for the binary and mark the rung as pending.
-5. **Trim CLAUDE.md**: for every prose rule now held by a hook, deny rule, or gate, replace the
-   sentence with a one-line pointer ("enforced: see .claude/enforce.json"). Ask before deleting;
-   never delete a rule that did not get a mechanical home.
+5. **Trim CLAUDE.md**: for every prose rule now held by a hook, deny rule, or gate, and that
+   the user chose in step 3, replace the sentence with a one-line pointer ("enforced: see
+   .claude/enforce.json"). Never delete a rule that did not get a mechanical home.
 
 ## 5. Prove it
 
