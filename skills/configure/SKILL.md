@@ -1,13 +1,14 @@
 ---
 name: configure
 description: >
-  Turn a repo's (or a user's) coding rules into harness enforcement instead of prose. Use when the
-  user wants Claude to always run specific checks, follow language-specific rules (Go, TypeScript,
-  Svelte, Python, ...), refuse certain edits or commands, or gate "done" on a test/lint command; or
-  asks to set up, audit, strengthen, or verify hooks, deny rules, LSP plugins, or .claude/rules for a
-  project. Trigger on: "enforce", "make Claude always", "stop Claude from", "coding standards",
-  "quality gate", "hooks for Go/TS", "set up .claude for this repo", "audit my Claude config".
-argument-hint: "[project|user] [languages...]  |  add \"<rule>\""
+  The standing way a rule about how code is written becomes something Claude cannot skip. Use it
+  every time a rule appears: "from now on", "never again", "always run", "stop doing", "new rule",
+  "we don't do X here", a review comment that should never recur, a ruling. Each rule is
+  classified on the enforcement ladder, written as one entry the harness holds (refuse, deny,
+  check, gate) or, when nothing mechanical can hold it, as one prose line that is labelled as
+  such; then proven. The first run in a repo does the same for every rule that already exists.
+  Also: "audit my Claude config", "set up .claude for this repo", "hooks for Go/TS".
+argument-hint: "\"<rule in your words>\"  |  first-run [project|user]  |  audit"
 allowed-tools:
   - Read
   - Glob
@@ -16,6 +17,7 @@ allowed-tools:
   - "Bash(claude plugin *)"
   - "Bash(git status *)"
   - "Bash(git ls-files *)"
+  - "Bash(grep *)"
   - "Bash(ls *)"
   - "Bash(cat *)"
   - Write
@@ -25,13 +27,51 @@ allowed-tools:
 
 # enforce: configure
 
-Produce a bundle that makes the rules hold whether or not Claude remembers them, ranked by how
-hard the harness enforces each one. Prose is the last resort, not the first.
+A rule about how code is written arrives one at a time, in conversation, for as long as the
+repo lives. This skill is where each one goes. It is not a setup wizard; the setup is the
+first run, when there are many rules at once.
 
-Read `references/ladder.md` first. Every rule you place gets a rung on that ladder, and the
-coverage table at the end names the rung. When the ask is a behaviour or a workflow rather
-than a rule ("Claude should review X before Y", "watch the build"), decide what to make with
+Read `references/ladder.md` first. Every rule gets a rung on that ladder, and the row you
+print at the end names the rung. When the ask is a behaviour or a workflow rather than a
+rule ("review X before Y", "watch the build"), decide what to make with
 `references/what-to-create.md` before touching a file.
+
+## The loop: one rule
+
+Runs whenever a rule appears, whether the user invoked the skill or just said the rule.
+
+1. **Say it back in one line**, in the user's words. That line is the `reason` Claude will read
+   when refused, and the row in the ledger.
+2. **Classify.** Which rung, in one line, and why: text a regex can refuse on an added line →
+   `languages.<lang>.refuse`; a path that must never be created → `paths.refuse`, plus a
+   `permissions.deny` if it must hold with the plugin off; a command → `bash.refuse` plus
+   deny; "the file must pass X" → `post`; "must be true before done" → an arm of the existing
+   gate, never a new gate; judgment → one line in `rules/<lang>.md`, labelled prose. If nothing
+   above prose can hold it, say so before writing anything.
+3. **Write one entry.** With its `selftest` line, and `unless` + `selftestAllowed` for the
+   obvious exception. Touch nothing else in the file.
+4. **Re-trust and self-test.** The file changed, so trust is revoked: `trust`, then `selftest`,
+   output shown verbatim.
+5. **Probe once.** Attempt the forbidden thing in the live session; show the refusal.
+6. **Print the row.** Rule, mechanism, rung, proof.
+7. **Count existing violations** and say the number. They are not enforced against: new code
+   is held now, old code is brought up later under behavioural tests. Never widen the gate to
+   absolute mode for a new rule.
+
+Scope for a new rule: the config that is already there. If both project and user exist, ask
+which; "every Go file I ever touch" is user, "this repo" is project.
+
+## The ledger
+
+There is no separate document. `enforce.json` is the list of rules, `selftest` prints the
+table (rule, mechanism, proof), and the `SessionStart` line says how many rules are live.
+Asked "what are the rules here", run `selftest` and show it; do not write a summary.
+
+## The first run
+
+When a repo has rules and no config, or the user asks for setup or an audit, the loop runs
+once per existing rule, batched into one question round. That is what the numbered steps
+below do. After the first run, never run them again for a single rule.
 
 ## 0. Scope
 
@@ -168,31 +208,6 @@ The deliverable. One row per rule the user asked for, numbered, no rule missing:
 
 Rows on the prose rung say so plainly. Nothing is approved on a summary; the table is the
 summary.
-
-## Adding one rule later: `add "<the rule in the user's words>"`
-
-The full pass above is for setup. When a config already exists and the user wants one more
-rule, do this instead, without re-auditing:
-
-1. **Classify.** Put the rule on the ladder and say which rung in one line: text a regex can
-   refuse on an added line → `languages.<lang>.refuse`; a path that must never be created →
-   `paths.refuse`, plus a `permissions.deny` if it must hold with the plugin off; a command →
-   `bash.refuse` plus deny; "the file must pass X" → `post`; "must be true before done" → an
-   arm of the existing gate, not a new gate; anything that needs judgment → a line in
-   `rules/<lang>.md`, and say it is prose.
-2. **Write one entry.** The user's wording is the `reason` Claude will read when refused. Add
-   a `selftest` line, and `unless` + `selftestAllowed` for the obvious exception if there is
-   one. Touch nothing else in the file.
-3. **Re-trust, self-test.** The file changed, so trust is revoked: run `trust`, then
-   `selftest`, and show the output.
-4. **Probe once.** Attempt the forbidden thing in the live session; show the refusal.
-5. **One-row coverage table.** Rule, mechanism, rung, proof.
-6. **Existing violations.** Count them (`grep -c` or the check run over the tree) and say the
-   number. They are not enforced against: new code is held now, old code is brought up under
-   behavioural tests later. Never widen the gate to absolute mode for a new rule.
-
-If the rule cannot be held by any rung above prose, say so before writing anything, and
-offer the prose line as the whole result.
 
 ## Rules of the room
 
