@@ -284,6 +284,63 @@ rm "$TMP/cfghome/rules.json"
 out=$(E '"tool_name":"Edit","tool_input":{"file_path":"x/ok.go","old_string":"a","new_string":"// c"}' | ev pre-edit)
 silent "no config anywhere: every event is a no-op" "$out"
 
+echo "# behaviour rules, ids, toggles, sync"
+BEH="$TMP/beh"; mkdir -p "$BEH/.claude" && cd "$BEH" && git init -q
+cat > .claude/rules.json <<'JSON'
+{
+  "languages": {"go": {"paths": ["**/*.go"], "refuse": [
+    {"id": "no-go-comments", "pattern": "^\\s*//", "reason": "no comments", "selftest": "// x"},
+    {"id": "no-panic", "pattern": "\\bpanic\\(", "reason": "no panic", "selftest": "panic(err)", "enabled": false}
+  ], "post": [{"id": "probe", "run": "exit 4", "timeout": 5}]}},
+  "behaviour": [
+    {"id": "they-them", "rule": "Use they/them for the user's pronouns.", "when": "always", "check": true},
+    {"id": "tldr", "rule": "Answer in TLDR form: lead with the answer.", "when": "turn"},
+    {"id": "off-rule", "rule": "This one is off.", "when": "always", "enabled": false}
+  ]
+}
+JSON
+printf 'package x\n' > x.go && git add -A && git -c user.email=t@t -c user.name=t commit -qm init
+(ev enable >/dev/null)
+S4='"session_id":"s4","scratchpad_dir":"'"$TMP"'"'
+out=$(CWD="$BEH" E "$S4" | ev session-start)
+has   "session-start injects an 'always' behaviour rule" 'they/them' "$out"
+lacks "session-start skips a disabled behaviour rule" 'This one is off' "$out"
+lacks "session-start does not inject 'turn' rules" 'TLDR' "$out"
+has   "session-start counts enabled rules only (1 refuse on, 1 off; 1 post; 2 behaviour on, 1 off)" 'loaded, 4 rules' "$out"
+out=$(CWD="$BEH" E "$S4"',"prompt":"hi"' | ev prompt-submit)
+has   "prompt-submit injects a 'turn' rule" 'TLDR' "$out"
+lacks "prompt-submit does not inject 'always' rules" 'they/them' "$out"
+out=$(CWD="$BEH" E '"tool_name":"Edit","tool_input":{"file_path":"x.go","old_string":"a","new_string":"panic(err)"}' | ev pre-edit)
+silent "a disabled refuse rule does not fire" "$out"
+out=$(CWD="$BEH" E '"tool_name":"Edit","tool_input":{"file_path":"x.go","old_string":"a","new_string":"// c"}' | ev pre-edit)
+has   "an enabled refuse rule beside it still fires" 'no comments' "$out"
+out=$(ev list)
+has   "list shows the disabled rule as off" 'off  no-panic' "$out"
+has   "list shows the behaviour mechanism" 'SessionStart context + Stop prompt-hook check' "$out"
+out=$(ev enable-rule no-panic)
+has   "enable-rule reports" 'no-panic enabled' "$out"
+out=$(CWD="$BEH" E '"tool_name":"Edit","tool_input":{"file_path":"x.go","old_string":"a","new_string":"panic(err)"}' | ev pre-edit)
+has   "enabled rule fires" 'no panic' "$out"
+out=$(CWD="$BEH" E '"tool_name":"Edit","tool_input":{"file_path":"x.go"},"tool_response":{}' | ev post-edit)
+has   "the toggle's write kept the file trusted: commands still run" '(exit 4' "$out"
+out=$(ev disable-rule no-go-comments)
+out=$(CWD="$BEH" E '"tool_name":"Edit","tool_input":{"file_path":"x.go","old_string":"a","new_string":"// c"}' | ev pre-edit)
+silent "disable-rule turns a rule off by id" "$out"
+out=$(ev disable-rule nope 2>&1); rc=$(rc)
+has   "unknown id is an error" 'no rule with id' "$out"
+grep -q 'they/them' .claude/settings.json && { pass=$((pass+1)); echo "ok   sync wrote the Stop prompt hook with the checked rule"; } || { fail=$((fail+1)); echo "FAIL no prompt hook in settings.json: $(cat .claude/settings.json 2>/dev/null | head -c 300)"; }
+python3 -c "import json;s=json.load(open('.claude/settings.json'));h=s['hooks']['Stop'][0]['hooks'][0];assert h['type']=='prompt' and '\$ARGUMENTS' in h['prompt'],h" && { pass=$((pass+1)); echo "ok   the hook is a prompt hook with \$ARGUMENTS"; } || { fail=$((fail+1)); echo "FAIL prompt hook shape"; }
+printf '{"permissions":{"deny":["Bash(rm -rf *)"]},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}' > .claude/settings.json
+out=$(ev sync)
+python3 -c "import json;s=json.load(open('.claude/settings.json'));assert s['permissions']['deny']==['Bash(rm -rf *)'];st=s['hooks']['Stop'];assert any(h.get('command')=='echo mine' for g in st for h in g['hooks']);assert sum(1 for g in st for h in g['hooks'] if h.get('statusMessage','').startswith('rules:'))==1" && { pass=$((pass+1)); echo "ok   sync keeps foreign settings and hooks, owns exactly one entry"; } || { fail=$((fail+1)); echo "FAIL sync clobbered settings: $(cat .claude/settings.json)"; }
+out=$(ev disable-rule they-them)
+python3 -c "import json;s=json.load(open('.claude/settings.json'));st=s['hooks']['Stop'];assert not any(h.get('statusMessage','').startswith('rules:') for g in st for h in g['hooks'])" && { pass=$((pass+1)); echo "ok   disabling the last checked rule removes the prompt hook"; } || { fail=$((fail+1)); echo "FAIL prompt hook remained"; }
+printf '{"behaviour":[{"id":"user-fact","rule":"A user-level fact that holds in every repo.","when":"always"}]}' > "$HOME/.claude/rules.json"
+out=$(CWD="$BEH" E "$S4" | ev session-start)
+has   "user-scope behaviour rules apply alongside a project config" 'user-level fact' "$out"
+rm "$HOME/.claude/rules.json"
+cd "$REPO"
+
 echo "----"
 echo "passed $pass, failed $fail"
 [[ $fail -eq 0 ]]

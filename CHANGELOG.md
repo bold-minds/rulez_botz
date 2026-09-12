@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0 — 2026-09-12
+
+- Every rule, not only code. `behaviour` entries: `when: always` (injected at SessionStart
+  and after compaction), `when: turn` (injected on every prompt), `check: true` (judged after
+  every reply by a prompt hook that `sync` writes into that scope's settings.json). Behaviour
+  rules from both scopes apply together.
+- Ids and per-rule `enabled` on every entry; `list`, `enable-rule <id>`, `disable-rule <id>`,
+  `sync` subcommands. A toggle rewrites the file and keeps its trust.
+- Eight user-invoked commands: `/rules:add-rule`, `/rules:audit-rules`, `/rules:enable-rule`,
+  `/rules:disable-rule` (your rules, every repo); `/rules:add-repo-rule`,
+  `/rules:audit-repo-rules`, `/rules:enable-repo-rules`, `/rules:disable-repo-rules` (this repo).
+- `references/classify.md`: where a rule lands, code or behaviour, with the cost of `check`.
+- Tests: 103 assertions; three more mutants killed (ignore `enabled`; ignore `when`; drop the
+  trust refresh on a toggle). 30/30 in total.
+
 ## 0.2.0 — 2026-09-12
 
 - Renamed: plugin `rules`, config `.claude/rules.json`, script `hooks/rules.py`, trust file

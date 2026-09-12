@@ -21,14 +21,40 @@ Linux and macOS.
 
 ## Commands
 
+Your rules, every repo, every session (`~/.claude/rules.json`):
+
 | Command | What it does |
 | :-- | :-- |
-| `/rules:audit-repo [project\|user]` | First run. Finds every rule that exists, detects languages, asks one round, writes `rules.json` + rules files + deny rules, enables, self-tests, prints the coverage table. `report-only` stops after the audit. |
-| `/rules:add-rule "no panic outside main"` | One rule, in your words: classify on the ladder, write one entry, enable, self-test, probe once, print the row, count existing violations. |
-| `/rules:enable` | Read the config's commands aloud, trust the file's hash, self-test. Nothing runs before this. Also clears a disable. |
-| `/rules:disable` | Every hook a no-op for this repo on this machine. File untouched. |
+| `/rules:add-rule "use they/them for my pronouns"` | One rule, in your words. Classified onto the mechanism that holds it: a fact injected every session, a reply rule injected every prompt, a reply check judged after every answer, or a code rule for any file you touch. Written, synced, proven, one row printed. |
+| `/rules:audit-rules` | Every rule at both scopes: id, kind, mechanism, on/off, self-test. Then the prose rules in CLAUDE.md that could move up, and the command that would move each. |
+| `/rules:enable-rule <id>` / `/rules:disable-rule <id>` | One rule on or off, by id or by its words. The entry stays in the file. |
 
-All four are invoked by you; Claude never runs them on its own.
+This repo's rules (`<repo>/.claude/rules.json`):
+
+| Command | What it does |
+| :-- | :-- |
+| `/rules:add-repo-rule "no panic outside main"` | One rule for this repo: refuse, deny, check, gate arm, or repo behaviour. Written, enabled, self-tested, probed, one row printed, existing violations counted. |
+| `/rules:audit-repo-rules` | With a config: list, self-test, prose that could move up. Without: the first run (audit, detect, one question round, write the bundle, enable, coverage table). `report-only` stops after the audit. |
+| `/rules:enable-repo-rules` | Read the config's commands aloud, trust the file's hash, self-test. Nothing runs before this. |
+| `/rules:disable-repo-rules` | Every hook a no-op for this repo on this machine. File untouched; your own rules still apply. |
+
+All eight are invoked by you; Claude never runs them on its own.
+
+## Where a rule lands
+
+| You say | Mechanism | Who holds it |
+| :-- | :-- | :-- |
+| "my pronouns are they/them" | injected at every session start and after compaction; checked after every reply | harness delivers, a fast model checks |
+| "answer in TLDR form" | injected on every prompt; optionally checked after every reply | harness delivers, a fast model checks |
+| "every fact must be checked" | injected every session; checked after every reply, a breach sends Claude back | a fast model checks |
+| "no panic outside main" | the edit is refused before it lands | client |
+| "never sed -i" | the command is refused, and denied even with the plugin off | client |
+| "gofmt clean" | runs after every edit to a Go file, failure attached to the result | harness |
+| "tests green before done" | the repo's gate runs before Claude may stop or close a task | harness |
+| "prefer small functions" | one prose line, loaded only for that language, labelled prose | the model |
+
+The full ladder, with the docs each rung rests on: `references/ladder.md`. How a rule is
+classified: `references/classify.md`.
 
 ## Install
 
@@ -64,7 +90,7 @@ Schema: `references/rules-json.md`. Per-language catalogs: `references/languages
 
 `rules.json` is code the repo runs on your machine: `post` and `gate` commands execute through
 `sh -c`. So a project config's commands run only after you have enabled that exact file
-(`/rules:enable` records its sha256 in `~/.claude/rules-trusted.json`). Until then the refuse
+(`/rules:enable-repo-rules` records its sha256 in `~/.claude/rules-trusted.json`). Until then the refuse
 rules (regexes) apply and the commands are skipped with a notice. Any edit to the file revokes
 trust. A user-scope config is yours and needs no trust step. Read a repo's `rules.json` as you
 would its Makefile before enabling it; `enable` prints the commands first. Placeholders
@@ -74,11 +100,11 @@ would its Makefile before enabling it; `enable` prints the commands first. Place
 
 ```
 python3 hooks/rules.py selftest       # every refuse rule fires on its selftest line; every tool exists; the gate is runnable; timeouts fit; trusted
-tests/verify.sh                       # black-box: 82 assertions, synthetic hook events through the real script, no model
+tests/verify.sh                       # black-box: 103 assertions, synthetic hook events through the real script, no model
 claude plugin eval . --scaffold --allow-tools Edit Write Read Glob   # live: Claude tries the forbidden edit and is refused
 ```
 
-Mutants killed by `tests/verify.sh`, one line each, listed in the CHANGELOG: 27/27. A crash
+Mutants killed by `tests/verify.sh`, one line each, listed in the CHANGELOG: 30/30. A crash
 in the script is a killed mutant too: every failure fails closed.
 
 `claude plugin eval` runs each case in a sandbox with only the plugin loaded; the case's own

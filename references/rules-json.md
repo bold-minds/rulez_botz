@@ -48,6 +48,30 @@ the session scratchpad or another checkout is never governed.
 }
 ```
 
+## behaviour
+
+```json
+"behaviour": [
+  { "id": "they-them", "rule": "Use they/them for my pronouns.", "when": "always", "check": true },
+  { "id": "tldr", "rule": "Answer in TLDR form: lead with the answer.", "when": "turn" },
+  { "id": "facts-checked", "rule": "Every fact is checked before it is stated; say what was checked.", "when": "always", "check": true }
+]
+```
+
+`when: always`: injected as context at SessionStart, and again after compaction. `when: turn`:
+injected on every UserPromptSubmit. `check: true`: also judged after every reply by a prompt
+hook on Stop that `rules.py sync` writes into that scope's `settings.json` (owned by its
+`statusMessage`, everything else in the file left alone); a breach returns Claude to fix the
+reply, one fast-model call per Stop. Behaviour rules from **both** scopes apply when both
+configs exist; code rules take the project config only.
+
+## ids and enabled
+
+Every entry (`refuse`, `post`, `bash.refuse`, `paths.refuse`, `gate`, `behaviour`) may carry
+`"id"` and `"enabled"` (default true). `rules.py list` shows them; `enable-rule <id>` /
+`disable-rule <id>` flip the flag, rewrite the file, keep its trust, and re-sync. Disabled
+entries are invisible to every hook and to `selftest`.
+
 ## gate (rung 3)
 
 `command` runs from the project root through `sh -c` with `env` added. `on`: any of `stop`,

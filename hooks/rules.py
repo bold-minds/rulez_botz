@@ -9,8 +9,12 @@ Events (first argument):
   gate task  TaskCompleted                        -> run the gate; refuse to close the task while red
   selftest   (no stdin)                           -> prove the config: every rule fires, every tool exists
   session-start SessionStart                      -> say which config loaded, how many rules, whether trusted
-  enable     (no stdin)                           -> trust the project config's hash and clear a disable
+  prompt-submit UserPromptSubmit                  -> inject the behaviour rules that apply to every reply
+  enable     (no stdin)                           -> trust the project config's hash, clear a disable, sync
   disable    (no stdin)                           -> every hook is a no-op for this config until enable
+  list       (no stdin)                           -> every rule at both scopes: id, kind, mechanism, on/off
+  enable-rule <id> / disable-rule <id>            -> toggle one rule by id (project config first, then user)
+  sync       (no stdin)                           -> regenerate the Stop prompt hook that judges replies against `check` rules
 
 Trust: a project config's `post` and `gate` commands run on this machine. They run only
 after `rules.py enable` has recorded the file's hash in <config home>/rules-trusted.json;
@@ -110,18 +114,65 @@ def disabled(path):
     return trust_table().get(path) == "disabled"
 
 
-def load_config(project):
-    for base, scope in ((os.path.join(project, ".claude"), "project"), (CONFIG_HOME, "user")):
-        path = os.path.join(base, "rules.json")
+def is_on(entry):
+    return not isinstance(entry, dict) or entry.get("enabled", True)
+
+
+def strip_disabled(cfg):
+    # Hooks see only enabled rules. The raw file keeps the rest for list/toggle.
+    if "bash" in cfg:
+        cfg["bash"]["refuse"] = [r for r in cfg["bash"].get("refuse", []) if is_on(r)]
+    if "paths" in cfg:
+        cfg["paths"]["refuse"] = [r for r in cfg["paths"].get("refuse", []) if is_on(r)]
+    for lang in (cfg.get("languages") or {}).values():
+        lang["refuse"] = [r for r in lang.get("refuse") or [] if is_on(r)]
+        lang["post"] = [c for c in lang.get("post") or [] if is_on(c)]
+    if cfg.get("gate") and not is_on(cfg["gate"]):
+        cfg["gate"] = {}
+    cfg["behaviour"] = [b for b in cfg.get("behaviour") or [] if is_on(b)]
+    return cfg
+
+
+def read_config(path, scope):
+    with open(path) as f:
+        cfg = json.load(f)
+    cfg["_path"] = path
+    cfg["_scope"] = scope
+    cfg["_disabled"] = disabled(path)
+    cfg["_trusted"] = scope == "user" or trusted(path)
+    return cfg
+
+
+def config_paths(project):
+    return ((os.path.join(project, ".claude", "rules.json"), "project"), (os.path.join(CONFIG_HOME, "rules.json"), "user"))
+
+
+def load_config(project, raw=False):
+    for path, scope in config_paths(project):
         if os.path.isfile(path):
-            with open(path) as f:
-                cfg = json.load(f)
-            cfg["_path"] = path
-            cfg["_scope"] = scope
-            cfg["_disabled"] = disabled(path)
-            cfg["_trusted"] = scope == "user" or trusted(path)
-            return cfg
+            cfg = read_config(path, scope)
+            return cfg if raw else strip_disabled(cfg)
     return None
+
+
+def load_all_configs(project):
+    # Both scopes, raw. The user config still applies for behaviour rules when a
+    # project config exists: a fact about the user is true in every repo.
+    return [read_config(p, s) for p, s in config_paths(project) if os.path.isfile(p)]
+
+
+def save_config(cfg):
+    # Writes the file back without the private keys. If the file was trusted,
+    # the hash is refreshed: this write is the user's own, made through the skill.
+    was_trusted = cfg["_scope"] == "project" and cfg["_trusted"]
+    body = {k: v for k, v in cfg.items() if not k.startswith("_")}
+    with open(cfg["_path"], "w") as f:
+        json.dump(body, f, indent=2)
+        f.write("\n")
+    if was_trusted:
+        table = trust_table()
+        table[cfg["_path"]] = file_hash(cfg["_path"])
+        write_trust_table(table)
 
 
 def has_commands(cfg):
@@ -142,7 +193,37 @@ def count_rules(cfg):
         n += len(lang.get("refuse") or []) + len(lang.get("post") or [])
     if (cfg.get("gate") or {}).get("command"):
         n += 1
+    n += len(cfg.get("behaviour") or [])
     return n
+
+
+# ---------------------------------------------------------------- behaviour rules
+# A behaviour rule is prose the harness delivers at a fixed moment:
+#   when: "always"  -> injected at SessionStart (and again after compaction)
+#   when: "turn"    -> injected on every UserPromptSubmit, for how replies are written
+#   check: true     -> also judged after every reply by a prompt hook on Stop that
+#                      `sync` writes into settings.json; a breach sends Claude back to fix it
+
+def behaviour_rules(project, when=None, check=None):
+    out = []
+    for cfg in load_all_configs(project):
+        if cfg["_disabled"]:
+            continue
+        for b in cfg.get("behaviour") or []:
+            if not is_on(b):
+                continue
+            if when and b.get("when", "always") != when:
+                continue
+            if check and not b.get("check"):
+                continue
+            out.append(b)
+    return out
+
+
+def rules_context(rules, label):
+    if not rules:
+        return None
+    return label + "\n" + "\n".join(f"- {b['rule']}" for b in rules)
 
 
 def session_start(cfg, project):
@@ -153,7 +234,120 @@ def session_start(cfg, project):
     else:
         line = (f"rules: {cfg['_scope']} config {cfg['_path']} loaded, {count_rules(cfg)} rules, "
                 + ("commands trusted" if cfg["_trusted"] else "NOT trusted: commands skipped until `rules.py enable`"))
-    print(json.dumps({"systemMessage": line, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}))
+    ctx = rules_context(behaviour_rules(project, when="always"), "Standing rules from the user (rules.json), in force for this whole session:")
+    print(json.dumps({"systemMessage": line, "hookSpecificOutput": {"hookEventName": "SessionStart",
+                                                                     "additionalContext": line + ("\n\n" + ctx if ctx else "")}}))
+
+
+def prompt_submit(project):
+    ctx = rules_context(behaviour_rules(project, when="turn"), "Rules for this reply (rules.json):")
+    if ctx:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ctx}}))
+
+
+CHECK_MARK = "rules: checking the reply against your rules"
+
+
+def check_prompt(rules):
+    lines = "\n".join(f"{i + 1}. {b['rule']}" for i, b in enumerate(rules))
+    return (
+        "You are checking the final reply Claude just gave against the user's standing rules. "
+        "The hook input JSON is: $ARGUMENTS . The field last_assistant_message is the reply.\n\n"
+        f"Rules:\n{lines}\n\n"
+        "Answer ok:false with a reason naming the rule and what to change only if the reply "
+        "clearly breaks a rule. Answer ok:true if it complies, if the reply is itself a correction, "
+        "if the reply is a question to the user, or if the rule cannot apply to this reply. "
+        "Never fail a reply for something the rules do not say."
+    )
+
+
+def settings_path(scope, project):
+    return os.path.join(CONFIG_HOME, "settings.json") if scope == "user" else os.path.join(project, ".claude", "settings.json")
+
+
+def sync(project):
+    # Regenerates the Stop prompt hook that judges replies against `check` rules,
+    # per scope, in that scope's settings.json. Owns exactly one entry, found by
+    # its statusMessage; leaves everything else in the file alone.
+    for cfg in load_all_configs(project):
+        rules = [b for b in cfg.get("behaviour") or [] if is_on(b) and b.get("check")] if not cfg["_disabled"] else []
+        sp = settings_path(cfg["_scope"], project)
+        try:
+            with open(sp) as f:
+                settings = json.load(f)
+        except (OSError, ValueError):
+            settings = {}
+        hooks = settings.setdefault("hooks", {})
+        stop = [g for g in hooks.get("Stop", []) if not any(h.get("statusMessage") == CHECK_MARK for h in g.get("hooks", []))]
+        if rules:
+            stop.append({"hooks": [{"type": "prompt", "prompt": check_prompt(rules), "timeout": 60, "statusMessage": CHECK_MARK}]})
+        if stop:
+            hooks["Stop"] = stop
+        else:
+            hooks.pop("Stop", None)
+        if not hooks:
+            settings.pop("hooks", None)
+        os.makedirs(os.path.dirname(sp), exist_ok=True)
+        with open(sp, "w") as f:
+            json.dump(settings, f, indent=2)
+            f.write("\n")
+        print(f"rules sync: {len(rules)} checked rule(s) -> Stop prompt hook in {sp}")
+
+
+# ---------------------------------------------------------------- list and toggles
+
+def all_entries(cfg):
+    # (id, kind, mechanism, enabled, entry) for every rule in a raw config.
+    out = []
+    for r in (cfg.get("bash") or {}).get("refuse", []):
+        out.append((r.get("id"), "bash", "PreToolUse deny", is_on(r), r))
+    for r in (cfg.get("paths") or {}).get("refuse", []):
+        out.append((r.get("id"), "path", "PreToolUse deny on Write", is_on(r), r))
+    for name, lang in (cfg.get("languages") or {}).items():
+        for r in lang.get("refuse") or []:
+            out.append((r.get("id"), name, "PreToolUse deny", is_on(r), r))
+        for c in lang.get("post") or []:
+            out.append((c.get("id") if isinstance(c, dict) else None, name, "PostToolUse block", is_on(c), c))
+    g = cfg.get("gate") or {}
+    if g.get("command"):
+        out.append((g.get("id", "gate"), "gate", "Stop block / TaskCompleted exit 2", is_on(g), g))
+    for b in cfg.get("behaviour") or []:
+        mech = {"always": "SessionStart context", "turn": "UserPromptSubmit context"}[b.get("when", "always")]
+        if b.get("check"):
+            mech += " + Stop prompt-hook check"
+        out.append((b.get("id"), "behaviour", mech, is_on(b), b))
+    return out
+
+
+def describe(entry):
+    if isinstance(entry, str):
+        return entry
+    return entry.get("rule") or entry.get("reason") or entry.get("run") or entry.get("command") or entry.get("pattern") or "?"
+
+
+def list_rules(project):
+    cfgs = load_all_configs(project)
+    if not cfgs:
+        print(f"rules: no rules.json for {project} or in {CONFIG_HOME}")
+        sys.exit(1)
+    for cfg in cfgs:
+        state = "DISABLED" if cfg["_disabled"] else ("on" if cfg["_trusted"] else "on, commands NOT trusted")
+        print(f"{cfg['_scope']}  {cfg['_path']}  [{state}]")
+        for rid, kind, mech, on, entry in all_entries(cfg):
+            print(f"  {'on ' if on else 'off'}  {(rid or '-').ljust(24)}  {kind.ljust(10)}  {mech.ljust(44)}  {describe(entry)[:70]}")
+
+
+def toggle_rule(project, rid, on):
+    for cfg in load_all_configs(project):
+        for entry_id, _, _, _, entry in all_entries(cfg):
+            if entry_id == rid and isinstance(entry, dict):
+                entry["enabled"] = on
+                save_config(cfg)
+                print(f"rules: {rid} {'enabled' if on else 'disabled'} in {cfg['_path']}")
+                sync(project)
+                return
+    print(f"rules: no rule with id {rid!r}; run `rules.py list`")
+    sys.exit(1)
 
 
 def enable(cfg):
@@ -646,14 +840,28 @@ def main():
         sys.stderr.write(__doc__)
         sys.exit(64)
     event = sys.argv[1]
-    if event in ("selftest", "enable", "disable", "trust"):
+    if event in ("selftest", "enable", "disable", "trust", "list", "sync", "enable-rule", "disable-rule"):
         project = project_dir({})
         cfg = load_config(project)
         if event in ("enable", "trust"):
             enable(cfg)
+            sync(project)
             return
         if event == "disable":
             disable(cfg)
+            sync(project)
+            return
+        if event == "list":
+            list_rules(project)
+            return
+        if event == "sync":
+            sync(project)
+            return
+        if event in ("enable-rule", "disable-rule"):
+            if len(sys.argv) < 3:
+                sys.stderr.write(f"usage: rules.py {event} <id>\n")
+                sys.exit(64)
+            toggle_rule(project, sys.argv[2], event == "enable-rule")
             return
         if not cfg:
             print(f"rules selftest: no .claude/rules.json in {project} and none in {CONFIG_HOME}")
@@ -665,6 +873,9 @@ def main():
     cfg = load_config(project)
     if event == "session-start":
         session_start(cfg, project)
+        return
+    if event == "prompt-submit":
+        prompt_submit(project)
         return
     if not cfg or cfg["_disabled"]:
         return

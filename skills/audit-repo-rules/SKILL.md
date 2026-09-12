@@ -1,12 +1,12 @@
 ---
-name: audit-repo
+name: audit-repo-rules
 description: >
-  First run in a repo (or for a user): find every rule that exists today and where it lives,
-  detect the languages, ask one round of questions, write rules.json plus rules files and deny
-  rules, enable, self-test, and print the coverage table. Also the audit on its own: what is
-  enforced here, what is only prose.
+  This repo's rules. With a rules.json already there: list every rule, self-test, and say
+  which prose rules could move up. Without one, the first run: find every rule that exists
+  today, detect the languages, ask one round of questions, write rules.json plus rules files
+  and deny rules, enable, self-test, print the coverage table.
 disable-model-invocation: true
-argument-hint: "[project|user] [languages...]  |  report-only"
+argument-hint: "[languages...]  |  report-only"
 allowed-tools:
   - Read
   - Glob
@@ -23,10 +23,18 @@ allowed-tools:
   - AskUserQuestion
 ---
 
-# /rules:audit-repo
+# /rules:audit-repo-rules
 
-The first run. After it, rules arrive one at a time through `/rules:add-rule`; never run this
-again for a single rule. `report-only` stops after the audit table.
+**A `.claude/rules.json` already exists:** run `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/rules.py"
+list` and `selftest`, show both verbatim, then read `CLAUDE.md` / `.claude/rules/*.md` for
+"always" / "never" / "must" sentences not in the config and say which rung each could move to
+(`${CLAUDE_PLUGIN_ROOT}/references/classify.md`) and the `/rules:add-repo-rule "..."` that
+would move it. Move nothing. Stop there.
+
+**No `rules.json` yet:** the first run below. After it, rules arrive one at a time through
+`/rules:add-repo-rule`; never run the first run again for a single rule. `report-only` stops
+after the audit table. Scope is always `project` here; user-scope rules go through
+`/rules:add-rule`.
 
 Read `${CLAUDE_PLUGIN_ROOT}/references/ladder.md` first. Every rule gets a rung on that
 ladder, and the coverage table at the end names the rung. When the ask is a behaviour or a
@@ -35,16 +43,11 @@ workflow rather than a rule ("review X before Y", "watch the build"), decide wha
 
 ## 0. Scope
 
-Take it from `$ARGUMENTS` if given, else ask.
-
-| Scope | Config the hooks read | Rules files | Deny rules | Applies to |
-| :-- | :-- | :-- | :-- | :-- |
-| `project` | `<repo>/.claude/rules.json` | `<repo>/.claude/rules/<lang>.md` | `<repo>/.claude/settings.json` | this repo, everyone who clones it |
-| `user` | `~/.claude/rules.json` | `~/.claude/rules/<lang>.md` | `~/.claude/settings.json` | every Go/TS/... file on this machine, in any repo |
-
-A project config wins wholly over the user config when both exist; they don't merge. The
-plugin's hooks are already registered wherever the plugin is installed; this skill only writes
-the config they read.
+Project: `<repo>/.claude/rules.json`, `<repo>/.claude/rules/<lang>.md`,
+`<repo>/.claude/settings.json`. Applies to this repo and everyone who clones it. For code
+rules a project config wins wholly over `~/.claude/rules.json`; behaviour rules from both
+apply. The plugin's hooks are already registered wherever the plugin is installed; this skill
+only writes the config they read.
 
 ## 1. Audit what is there
 

@@ -1,9 +1,9 @@
 ---
 name: add-rule
 description: >
-  Add one rule about how code is written to this repo's (or this user's) rules.json so the
-  harness holds it: refuse, deny, check, or gate; or one labelled prose line when nothing
-  mechanical can. Classify, write one entry, enable, self-test, probe, print the row.
+  Add one rule for Claude, in your words, to your own rules (every repo, every session):
+  pronouns, reply style, fact discipline, or a code rule for any file you ever touch. The rule
+  lands on the mechanism where Claude actually holds it, then is proven.
 disable-model-invocation: true
 argument-hint: "\"<the rule in your words>\""
 allowed-tools:
@@ -11,7 +11,6 @@ allowed-tools:
   - Glob
   - Grep
   - "Bash(python3 *)"
-  - "Bash(git ls-files *)"
   - "Bash(grep *)"
   - "Bash(cat *)"
   - Write
@@ -21,33 +20,24 @@ allowed-tools:
 
 # /rules:add-rule "<rule>"
 
-One rule, in the user's words, becomes one entry the harness holds. Read
-`${CLAUDE_PLUGIN_ROOT}/references/ladder.md` first; the schema is
-`${CLAUDE_PLUGIN_ROOT}/references/rules-json.md`; language catalogs are under
-`${CLAUDE_PLUGIN_ROOT}/references/languages/`.
+Scope: `~/.claude/rules.json` (or `$CLAUDE_CONFIG_DIR/rules.json`). Create it as `{}` if
+absent. Read `${CLAUDE_PLUGIN_ROOT}/references/classify.md` first; schema in
+`${CLAUDE_PLUGIN_ROOT}/references/rules-json.md`.
 
-No config yet at either scope: say so and point to `/rules:audit-repo`. Both scopes present:
-ask which; "every Go file I ever touch" is user, "this repo" is project.
-
-1. **Say it back in one line**, in the user's words. That line is the `reason` Claude reads
-   when refused.
-2. **Classify.** One line: which rung and why.
-   - Text a regex can refuse on an added line → `languages.<lang>.refuse`.
-   - A path that must never be created → `paths.refuse`, plus `permissions.deny` in
-     `settings.json` if it must hold with the plugin off.
-   - A command → `bash.refuse` plus deny.
-   - "The file must pass X" → `post` (fast tools only; anything slow belongs to the gate).
-   - "Must be true before done" → an arm of the existing gate command, never a new gate.
-   - Judgment → one line in `rules/<lang>.md` with `paths:`, labelled prose.
-   - Nothing above prose can hold it → say so before writing anything; offer the prose line.
-3. **Write one entry.** With its `selftest` line, and `unless` + `selftestAllowed` for the
-   obvious exception. Touch nothing else in the file.
-4. **Enable and self-test.** The file changed, so trust is revoked. Run
-   `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/rules.py" enable`, then `selftest`; show the output.
-5. **Probe once.** Attempt the forbidden thing in the live session; show the refusal.
-6. **Print the row.** Rule, mechanism, rung, proof.
-7. **Count existing violations** (`grep -c`, or the check over the tree) and say the number.
-   They are not enforced against: new code is held now; old code is brought up later under
-   behavioural tests. Never widen the gate to absolute mode for a new rule.
+1. **Say the rule back in one line**, in the user's words. That line is what Claude reads
+   (`rule` for behaviour, `reason` for code).
+2. **Classify** with `classify.md`: one line, the rung and why. Behaviour rules get `when`
+   and `check`; say what `check: true` costs (one fast-model call per reply) when you set it.
+   If nothing above prose can hold it, say so and offer the prose line.
+3. **Write one entry** with an `id`. Code rules carry a `selftest` line (and `unless` +
+   `selftestAllowed`). Touch nothing else in the file.
+4. **Sync and self-test.** `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/rules.py" sync` (writes the
+   Stop check hook if any `check` rules exist), then `selftest` for code rules; show the output.
+5. **Probe once.** Code rule: attempt the forbidden thing in the live session; show the
+   refusal. Behaviour rule: state what the next session-start or next prompt will carry, and
+   for `check: true`, what a breach would trigger.
+6. **Print the row.** Rule, id, mechanism, rung, proof.
+7. **Existing violations** (code rules only): count them and say the number. They are not
+   enforced against; new code is held now.
 
 Never add a threshold the user did not state. Never call a prose line enforced.
