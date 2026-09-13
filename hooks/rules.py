@@ -75,7 +75,9 @@ def project_dir(ev):
         pass
     d = cwd
     while True:
-        if os.path.isfile(os.path.join(d, ".claude", "rules.json")):
+        # The user's own .claude is never a project: a cwd under $HOME outside
+        # git would otherwise adopt ~/.claude/rules.json at project scope.
+        if os.path.join(d, ".claude") != CONFIG_HOME and os.path.isfile(os.path.join(d, ".claude", "rules.json")):
             return d
         if d == top or d == "/" or (top and not d.startswith(top)):
             break
@@ -313,30 +315,32 @@ def transcript_prompt(rules):
     # An agent hook: unlike a prompt hook it can read files, so it judges what
     # Claude did this turn (the tool calls in transcript_path), not only what
     # it said. For rules like "never state a fact without reading the file".
+    # Kept short: Claude Code echoes the prompt in the transcript before the reason.
     lines = "\n".join(f"{i + 1}. {b['rule']}" for i, b in enumerate(rules))
     return (
-        "You are checking the turn Claude just finished against the user's standing rules, "
-        "using the transcript, not only the final reply. The hook input JSON is: $ARGUMENTS . "
-        "Read the file at transcript_path (JSON lines; the last entries are this turn): the tool "
-        "calls show what Claude read, ran, and wrote; last_assistant_message is the reply.\n\n"
-        f"Rules:\n{lines}\n\n"
-        "Answer ok:false with a reason naming the rule and the specific claim or action that breaks "
-        "it, only when the transcript clearly shows the breach. Answer ok:true if it complies, if the "
-        "reply is itself a correction, if the reply is a question to the user, or if the rule cannot "
-        "apply to this turn. Never fail a turn for something the rules do not say."
+        "Rules for the turn just finished:\n"
+        f"{lines}\n\n"
+        "Input: $ARGUMENTS . Read transcript_path. This turn is everything after the last human "
+        "message (a `user` entry whose content is plain text and does not begin with a hook or "
+        "system label); a slash command expands into a long user entry and counts as the human "
+        "message. Tool calls in this turn show what Claude read, ran, and wrote; "
+        "last_assistant_message is the reply.\n\n"
+        "ok:false only when you have located both the claim and the absence of what the rule "
+        "requires. If you cannot find the turn's tool calls, or the evidence either way, ok:true. "
+        "ok:true for a correction, a question to the user, or a rule that does not apply. Reason: "
+        "the rule number, the claim, what is missing, one sentence each."
     )
 
 
 def check_prompt(rules):
+    # Kept short: Claude Code echoes the prompt in the transcript before the reason.
     lines = "\n".join(f"{i + 1}. {b['rule']}" for i, b in enumerate(rules))
     return (
-        "You are checking the final reply Claude just gave against the user's standing rules. "
-        "The hook input JSON is: $ARGUMENTS . The field last_assistant_message is the reply.\n\n"
-        f"Rules:\n{lines}\n\n"
-        "Answer ok:false with a reason naming the rule and what to change only if the reply "
-        "clearly breaks a rule. Answer ok:true if it complies, if the reply is itself a correction, "
-        "if the reply is a question to the user, or if the rule cannot apply to this reply. "
-        "Never fail a reply for something the rules do not say."
+        "Rules for the reply:\n"
+        f"{lines}\n\n"
+        "Input: $ARGUMENTS ; last_assistant_message is the reply. ok:false only if the reply "
+        "clearly breaks a rule; ok:true for a correction, a question to the user, or a rule that "
+        "does not apply. Reason: the rule number and the one change to make, one sentence."
     )
 
 
@@ -982,9 +986,10 @@ def selftest(cfg, project):
     ok = True
 
     def row(rule, mechanism, result):
+        # SKIP is unproven, not failed: a config with no gate still passes.
         nonlocal ok
         rows.append((rule, mechanism, result))
-        if not result.startswith("ok"):
+        if not result.startswith(("ok", "SKIP")):
             ok = False
 
     for name, lang in (cfg.get("languages") or {}).items():
@@ -1073,6 +1078,24 @@ def selftest(cfg, project):
         mark = JUDGE_MARK + (j.get("id") or j["rule"][:40])
         present = any(h.get("statusMessage") == mark for g in groups for h in g.get("hooks", []))
         row(f"judge: {j['rule'][:60]}", "PreToolUse prompt hook", "ok" if present else "FAIL not in settings.json; run `rules.py sync`")
+
+    # A behaviour rule with a check is proven by the Stop hook sync wrote for
+    # it; one without a check is delivered only, and the row says so.
+    checked = [b for b in cfg.get("behaviour") or [] if b.get("check")]
+    if checked:
+        sp = settings_path(cfg["_scope"], project)
+        try:
+            with open(sp) as f:
+                stop_marks = {h.get("statusMessage") for g in ((json.load(f).get("hooks") or {}).get("Stop") or []) for h in g.get("hooks", [])}
+        except (OSError, ValueError):
+            stop_marks = set()
+        for b in checked:
+            mark, mech = (TRANSCRIPT_MARK, "Stop agent hook (transcript)") if b.get("check") == "transcript" else (CHECK_MARK, "Stop prompt hook (reply)")
+            row(f"behaviour: {b.get('id') or b['rule'][:40]}", mech,
+                "ok" if mark in stop_marks else "FAIL not in settings.json; run `rules.py sync`")
+    for b in cfg.get("behaviour") or []:
+        if not b.get("check"):
+            row(f"behaviour: {b.get('id') or b['rule'][:40]}", f"injected ({b.get('when', 'always')})", "SKIP delivered, nothing checks it")
 
     for a in cfg.get("agents") or []:
         path = agent_file(cfg, project, a["agent"])
