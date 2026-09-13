@@ -38,9 +38,15 @@ forgetting is not what stops it from rising.
 | any, when Improvement is — | nothing can check it |
 | F, D | can be forgotten |
 | C, C- | reminded, not checked |
-| B, B+ | caught after the fact |
+| B, B+ that could rise | caught after the fact |
+| B, B+ at its best (nothing above can hold it) | none |
 | A- | a model can misjudge |
-| A, A+ | none |
+| A held by a hook or refuse rule | off when the hook is off |
+| A held by ask or a removed tool; A+ | none |
+
+Problem `none` and Solution `none` go together, always: a rule with no problem has nothing to
+solve, and a rule with a solution has a problem the solution fixes. If you find yourself
+writing one without the other, one of them is wrong.
 
 **Solution** (the mechanism that earns the Improvement grade):
 
@@ -88,7 +94,8 @@ Replace `CLAUDE.md` with wherever the rule actually is (`memory`, `rules/go.md`)
 | my pronouns are they/them | F | can be forgotten | check every reply | CLAUDE.md → rules.json | B |
 | data.csv stays LF | F | can be forgotten | check the file however it changes | CLAUDE.md → rules.json | B |
 | don't fill gaps with plausible detail | F | nothing can check it | delete it | CLAUDE.md → gone | — |
-| gofmt clean | B+ | caught after the fact | none | none | B+ |
+| never `sed -i` (already refused by a hook) | A | off when the hook is off | block it, even with the plugin off | hooks/no-inplace-edits.sh → + settings.json | A+ |
+| gofmt clean | B+ | none | none | none | B+ |
 
 Rule in the user's own words, shortened, no section numbers. Same situation, same words,
 every row. Close with one line: N rules can improve, M are at their best, K to delete. No
