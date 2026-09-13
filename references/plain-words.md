@@ -22,7 +22,10 @@ CLAUDE.md is still an F.
 | **D** | read when Claude opens the relevant file; nothing checks; can forget | `.claude/rules/<lang>.md` with `paths:` |
 | **F** | read once at session start; can forget | a sentence in CLAUDE.md or a memory file |
 
-A rule that nothing can check stays where it is; its Improvement equals its Grade.
+A rule that nothing can check (no refusal, no judge, no check after edit or reply, no gate)
+can only ever be a reminder. The audit recommends deleting it: Solution `delete it`, Change
+`CLAUDE.md → gone`, Improvement `—`. A reminder nobody checks costs context on faith. The
+user can keep it anyway; the table says what it is.
 
 ## Phrases
 
@@ -51,7 +54,7 @@ A rule that nothing can check stays where it is; its Improvement equals its Grad
 | B (gate) | block "done" until it passes |
 | B (watch) | check the file however it changes |
 | C / C- | remind every reply / remind every session |
-| same as now | none possible |
+| — (nothing can check it) | delete it |
 
 **Change** (the move: where the rule lives now → where it would live). Places are named by
 file: `CLAUDE.md`, `memory`, `rules/<lang>.md`, `rules.json`, `settings.json`, `agents/<name>.md`.
@@ -63,7 +66,8 @@ file: `CLAUDE.md`, `memory`, `rules/<lang>.md`, `rules.json`, `settings.json`, `
 | take the tool away | `CLAUDE.md → rules.json + agents/<name>.md` |
 | type-check after each edit | `CLAUDE.md → rules.json + LSP plugin` |
 | everything else | `CLAUDE.md → rules.json` |
-| none possible | `none` |
+| delete it | `CLAUDE.md → gone` |
+| already at its best | `none` |
 
 Replace `CLAUDE.md` with wherever the rule actually is (`memory`, `rules/go.md`).
 
@@ -78,12 +82,17 @@ Replace `CLAUDE.md` with wherever the rule actually is (`memory`, `rules/go.md`)
 | no type errors in Go | F | can be forgotten | type-check after each edit | CLAUDE.md → rules.json + LSP plugin | B+ |
 | my pronouns are they/them | F | can be forgotten | check every reply | CLAUDE.md → rules.json | B |
 | data.csv stays LF | F | can be forgotten | check the file however it changes | CLAUDE.md → rules.json | B |
-| don't fill gaps with plausible detail | F | can be forgotten | none possible | none | F |
-| gofmt clean | B+ | caught after the fact | none possible | none | B+ |
+| don't fill gaps with plausible detail | F | can be forgotten | delete it | CLAUDE.md → gone | — |
+| gofmt clean | B+ | caught after the fact | none | none | B+ |
 
 Rule in the user's own words, shortened, no section numbers. Same situation, same words,
-every row. Close with one line: N rules can improve, M cannot. No commands: the user moves a
-rule with `/rules:add-rule` and knows it.
+every row. Close with one line: N rules can improve, M are at their best, K to delete. No
+commands: the user moves a rule with `/rules:add-rule` and knows it.
+
+"Nothing can check it" is a claim; make it honestly. Before writing `delete it`, ask: could a
+fast model judge a reply against this rule and be right most of the time? If yes, it is a
+reply check (B), not a deletion. "Never fill gaps with plausible detail" fails that test: the
+judge cannot tell a checked fact from a plausible one. "No preamble" passes it.
 
 ## The one-row result of add-rule
 

@@ -39,7 +39,7 @@ phrases, never a rung number, hook name, or field name.
    letter, A to F, from plain-words.md. Problem, Solution and Change are the fixed phrases
    from plain-words.md: same situation, same words, every row. Decide the Improvement with
    `${CLAUDE_PLUGIN_ROOT}/references/classify.md`. No commands in the table. Move nothing.
-4. Close with one line: N rules can improve, M cannot. Nothing else.
+4. Close with one line: N rules can improve, M are at their best, K to delete. Nothing else.
 
 ## The first run (`-repo`, no `.claude/rules.json` yet)
 
