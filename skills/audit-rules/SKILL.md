@@ -34,13 +34,12 @@ phrases, never a rung number, hook name, or field name.
    present, else user). Keep their output for yourself; do not paste it.
 2. Read `~/.claude/CLAUDE.md`, the project's `CLAUDE.md` and `.claude/rules/*.md`, and the
    configs from step 1. Every "always" / "never" / "must" sentence is a rule.
-3. Print **one table, three columns**, one row per rule, in the user's own shortened words:
-   **Rule** | **Now** (where it lives and how strongly it holds, per plain-words.md) |
-   **Better** (the strongest place that can hold it, in the same words, then the exact
-   `/rules:add-rule [-repo] "..."` that moves it; or "already there"; or "prose only; nothing
-   can check it. Leave it."). Decide the place with
-   `${CLAUDE_PLUGIN_ROOT}/references/classify.md`. Move nothing.
-4. Close with one line: N could move up, M already held, K prose for good. Nothing else.
+3. Print **one table**, one row per rule, in the user's own shortened words:
+   **Rule | Grade | Problem | Solution | Change | Improvement**. Grade and Improvement are a
+   letter, A to F, from plain-words.md. Problem, Solution and Change are the fixed phrases
+   from plain-words.md: same situation, same words, every row. Decide the Improvement with
+   `${CLAUDE_PLUGIN_ROOT}/references/classify.md`. No commands in the table. Move nothing.
+4. Close with one line: N rules can improve, M cannot. Nothing else.
 
 ## The first run (`-repo`, no `.claude/rules.json` yet)
 
@@ -146,12 +145,12 @@ breaking the tree.
 One row per rule, none missing, in the words of
 `${CLAUDE_PLUGIN_ROOT}/references/plain-words.md`:
 
-| Rule | Now held by | Proof |
-| :-- | :-- | :-- |
-| no `//` or `/*` comments in Go | blocked before it happens (strongest) | self-test passed; tried it live, refused |
-| gofmt clean | checked after every edit to a Go file (strong) | self-test found gofmt; first edit will show it |
-| gate green before done | "done" is blocked until it passes (strong) | self-test found scripts/gate.sh |
-| table names are snake_case | prose only; Claude reads it, can forget it (weak) | none |
+| Rule | Grade | Held by | Proof |
+| :-- | :-- | :-- | :-- |
+| no `//` or `/*` comments in Go | A | blocked before it happens | self-test passed; tried it live, refused |
+| gofmt clean | B | checked after each edit to a Go file | self-test found gofmt |
+| gate green before done | B | "done" blocked until it passes | self-test found scripts/gate.sh |
+| table names are snake_case | D | read when a Go file is open, can be forgotten | none |
 
 Nothing is approved on a summary; the table is the summary.
 

@@ -43,8 +43,8 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/classify.md` first. Schema:
 5. **Probe once.** Code rule: attempt the forbidden thing in the live session; show the
    refusal. Behaviour rule: say what the next session start or next prompt will carry, and
    for `check: true`, what a breach triggers.
-6. **Print the row**, in the words of `${CLAUDE_PLUGIN_ROOT}/references/plain-words.md`:
-   Rule | Now held by (plain phrase + strength) | Proof. The id in a line under it.
+6. **Print the row**, per `${CLAUDE_PLUGIN_ROOT}/references/plain-words.md`:
+   Rule | Grade | Held by | Proof. The id in a line under it.
 7. **Existing violations** (code rules): count them and say the number. They are not enforced
    against; new code is held now, old code is brought up later under behavioural tests. Never
    widen the gate to absolute mode for a new rule.

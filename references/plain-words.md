@@ -1,39 +1,69 @@
-# Plain words for every mechanism
+# Grades and plain words
 
-Every table the skills print uses these phrases and only these. No rung numbers, no hook
-names, no field names in a table cell. The mechanism's real name goes in a footnote or not at
-all.
+Every table the skills print uses these grades and these phrases, and only these. No rung
+numbers, hook names, field names, or commands in a cell.
 
-| Mechanism | Say | Strength |
+## Grades
+
+| Grade | Means | Mechanisms |
 | :-- | :-- | :-- |
-| a sentence in CLAUDE.md / a memory file | Claude reads it once, can forget it | weak |
-| `.claude/rules/<lang>.md` with `paths:` | Claude reads it when it opens that kind of file, can forget it | weak |
-| behaviour `when: always` | reminded at every session start | medium |
-| behaviour `when: turn` | reminded before every reply | medium |
-| behaviour `check: true` | checked after every reply, sent back if broken | strong |
-| `post` check | checked after every edit to that file | strong |
-| `gate` | "done" is blocked until it passes | strong |
-| `refuse` (edit, path, command) | blocked before it happens | strongest |
-| `permissions.deny` | blocked before it happens, even with the plugin off | strongest |
-| nothing can check it | prose only; Claude reads it, can forget it | weak |
+| **A** | blocked before it happens | `refuse` (edit, path, command); `permissions.deny` |
+| **B** | checked after, sent back if wrong | behaviour `check: true`; `post` check after an edit; `gate` before "done" |
+| **C** | reminded at the right moment | behaviour `when: turn` (every reply) or `when: always` (every session) |
+| **D** | read when relevant, can be forgotten | `.claude/rules/<lang>.md` with `paths:` |
+| **F** | read once at start, can be forgotten | a sentence in CLAUDE.md or a memory file |
+
+A rule that nothing can check stays where it is; its Improvement is its current grade.
+
+## Phrases
+
+**Problem** (why the current grade is what it is):
+
+| Grade now | Problem |
+| :-- | :-- |
+| F, D | can be forgotten |
+| C | reminded, not checked |
+| B | caught after the fact |
+| A | none |
+
+**Solution** (the mechanism that earns the Improvement grade):
+
+| Improvement | Solution |
+| :-- | :-- |
+| A | block it before it runs |
+| B (behaviour) | check every reply |
+| B (edit) | check after each edit |
+| B (gate) | block "done" until it passes |
+| C | remind every reply / remind every session |
+| same as now | none possible |
+
+**Change** (what the user will notice):
+
+| Solution | Change |
+| :-- | :-- |
+| block it before it runs | refused, with the reason |
+| check every reply | one fast check per reply |
+| check after each edit | one check per edit |
+| block "done" until it passes | gate runs before "done" |
+| remind every reply / session | a few lines of context |
+| none possible | none |
 
 ## The audit table
 
-Three columns. Rule in the user's own words, shortened; no section numbers.
+| Rule | Grade | Problem | Solution | Change | Improvement |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| never run `sed -i` | F | can be forgotten | block it before it runs | refused, with the reason | A |
+| my pronouns are they/them | F | can be forgotten | check every reply | one fast check per reply | B |
+| lead with the answer | F | can be forgotten | check every reply | one fast check per reply | B |
+| don't fill gaps with plausible detail | F | can be forgotten | none possible | none | F |
+| gofmt clean (already in rules.json) | B | caught after the fact | none possible | none | B |
 
-| Rule | Now | Better |
-| :-- | :-- | :-- |
-| never run `sed -i` | CLAUDE.md: Claude reads it once, can forget it (weak) | blocked before it happens, even with the plugin off (strongest). `/rules:add-rule "never run sed -i"` |
-| my pronouns are they/them | CLAUDE.md: Claude reads it once, can forget it (weak) | reminded every session start and checked after every reply (strong). `/rules:add-rule "my pronouns are they/them"` |
-| lead with the answer | CLAUDE.md (weak) | reminded before every reply and checked after it (strong). `/rules:add-rule "lead with the answer"` |
-| don't fill gaps with plausible detail | CLAUDE.md (weak) | prose only; nothing can check it (weak). Leave it. |
-
-A rule already at its best place gets "already there" in Better. A rule that cannot move
-says so and says "Leave it." Close with one line: N rules could move up, M are already held,
-K are prose for good.
+Rule in the user's own words, shortened, no section numbers. Same situation, same words,
+every row. Close with one line: N rules can improve, M cannot. No commands: the user moves a
+rule with `/rules:add-rule` and knows it.
 
 ## The one-row result of add-rule
 
-| Rule | Now held by | Proof |
-| :-- | :-- | :-- |
-| never run `sed -i` | blocked before it happens, even with the plugin off (strongest) | self-test passed; tried it live, refused |
+| Rule | Grade | Held by | Proof |
+| :-- | :-- | :-- | :-- |
+| never run `sed -i` | A | blocked before it runs, even with the plugin off | self-test passed; tried it live, refused |
