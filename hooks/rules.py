@@ -311,24 +311,27 @@ CHECK_MARK = "rules: checking the reply against your rules"
 TRANSCRIPT_MARK = "rules: checking the turn's transcript against your rules"
 
 
-def transcript_prompt(rules):
+def transcript_prompt(rules, reply_only=0):
     # An agent hook: unlike a prompt hook it can read files, so it judges what
     # Claude did this turn (the tool calls in transcript_path), not only what
-    # it said. For rules like "never state a fact without reading the file".
+    # it said. The first `reply_only` rules are judged on the reply alone.
     # Kept short: Claude Code echoes the prompt in the transcript before the reason.
     lines = "\n".join(f"{i + 1}. {b['rule']}" for i, b in enumerate(rules))
+    split = (f"Rules 1-{reply_only} are judged on the reply alone; the rest on what Claude did. "
+             if 0 < reply_only < len(rules) else "")
     return (
         "Rules for the turn just finished:\n"
         f"{lines}\n\n"
-        "Input: $ARGUMENTS . Read transcript_path. This turn is everything after the last human "
+        f"Input: $ARGUMENTS ; last_assistant_message is the reply. {split}"
+        "For the rest, read transcript_path. This turn is everything after the last human "
         "message (a `user` entry whose content is plain text and does not begin with a hook or "
         "system label); a slash command expands into a long user entry and counts as the human "
-        "message. Tool calls in this turn show what Claude read, ran, and wrote; "
-        "last_assistant_message is the reply.\n\n"
+        "message. Tool calls in this turn show what Claude read, ran, and wrote.\n\n"
         "ok:false only when you have located both the claim and the absence of what the rule "
-        "requires. If you cannot find the turn's tool calls, or the evidence either way, ok:true. "
-        "ok:true for a correction, a question to the user, or a rule that does not apply. Reason: "
-        "the rule number, the claim, what is missing, one sentence each."
+        "requires, or the reply clearly breaks a reply rule. If you cannot find the turn's tool "
+        "calls, or the evidence either way, ok:true. ok:true for a correction, a question to the "
+        "user, or a rule that does not apply. Reason: the rule number and the one change to "
+        "make, one sentence each, at most three rules."
     )
 
 
@@ -397,10 +400,14 @@ def sync(project):
         hooks = settings.setdefault("hooks", {})
         for event in ("Stop", "PreToolUse"):
             kept = [g for g in hooks.get(event, []) if not any(ours(h) for h in g.get("hooks", []))]
-            if event == "Stop" and checks:
-                kept.append({"hooks": [{"type": "prompt", "prompt": check_prompt(checks), "timeout": 60, "statusMessage": CHECK_MARK}]})
+            # One Stop hook, never two: two judges means two "hook error" lines per
+            # reply and two chances to disagree. An agent hook can read the reply
+            # as well as the transcript, so when any transcript rule exists it
+            # carries every checked rule; otherwise the cheaper prompt hook does.
             if event == "Stop" and transcript_checks:
-                kept.append({"hooks": [{"type": "agent", "prompt": transcript_prompt(transcript_checks), "timeout": 120, "statusMessage": TRANSCRIPT_MARK}]})
+                kept.append({"hooks": [{"type": "agent", "prompt": transcript_prompt(checks + transcript_checks, len(checks)), "timeout": 120, "statusMessage": TRANSCRIPT_MARK}]})
+            elif event == "Stop" and checks:
+                kept.append({"hooks": [{"type": "prompt", "prompt": check_prompt(checks), "timeout": 60, "statusMessage": CHECK_MARK}]})
             if event == "PreToolUse":
                 for j in judges:
                     group = {"matcher": j.get("tools", "Edit|Write|Bash"),
@@ -1089,10 +1096,15 @@ def selftest(cfg, project):
                 stop_marks = {h.get("statusMessage") for g in ((json.load(f).get("hooks") or {}).get("Stop") or []) for h in g.get("hooks", [])}
         except (OSError, ValueError):
             stop_marks = set()
+        # One Stop hook carries every checked rule: the agent hook when any
+        # transcript rule exists (it judges reply rules too), else the prompt hook.
         for b in checked:
-            mark, mech = (TRANSCRIPT_MARK, "Stop agent hook (transcript)") if b.get("check") == "transcript" else (CHECK_MARK, "Stop prompt hook (reply)")
+            if b.get("check") == "transcript":
+                present, mech = TRANSCRIPT_MARK in stop_marks, "Stop agent hook (transcript)"
+            else:
+                present, mech = bool(stop_marks & {CHECK_MARK, TRANSCRIPT_MARK}), "Stop hook (reply)"
             row(f"behaviour: {b.get('id') or b['rule'][:40]}", mech,
-                "ok" if mark in stop_marks else "FAIL not in settings.json; run `rules.py sync`")
+                "ok" if present else "FAIL not in settings.json; run `rules.py sync`")
     for b in cfg.get("behaviour") or []:
         if not b.get("check"):
             row(f"behaviour: {b.get('id') or b['rule'][:40]}", f"injected ({b.get('when', 'always')})", "SKIP delivered, nothing checks it")
