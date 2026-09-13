@@ -27,7 +27,7 @@ every session); with `-repo`, on this repo's (`<repo>/.claude/rules.json`).
 | Command | What it does |
 | :-- | :-- |
 | `/rules:add-rule [-repo] "use they/them for my pronouns"` | One rule, in your words. Classified onto the mechanism that holds it: a fact injected every session, a reply rule injected every prompt, a reply check judged after every answer, or a code rule (refuse, deny, check after edit, gate arm). Written, enabled, proven, one row printed, existing violations counted. |
-| `/rules:audit-rules [-repo]` | Every rule at both scopes: id, kind, mechanism, on/off, self-test; then the prose rules in CLAUDE.md that could move up and the command that would move each. `-repo` in a repo with no config yet is the first run: audit, detect languages, one question round, write the bundle, enable, coverage table. |
+| `/rules:audit-rules [-repo] [apply]` | One table of every rule you're under: Rule, Grade (A+ to F, how reliably it holds today), Problem, Solution, Change, Improvement. With `apply`: asks once which rows to implement, writes them, deletes the ones nothing can check, one sync, one self-test, one live probe, the table again with the new grades. `-repo` in a repo with no config yet is the first run. |
 | `/rules:toggle-rule [-repo] [<id or words>] [on\|off]` | One rule off or on; always prints the new state. `-repo` with no id: this repo's whole config off or on for this machine (on = read the commands aloud, trust the file, self-test). |
 
 All three are invoked by you; Claude never runs them on its own.

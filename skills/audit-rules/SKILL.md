@@ -2,11 +2,12 @@
 name: audit-rules
 description: >
   Every rule Claude is under, at both scopes: id, kind, the mechanism that holds it, on or
-  off, self-tested or not; then the prose rules in CLAUDE.md that could move up. With -repo in
-  a repo that has no rules.json yet: the first run, which finds the repo's rules, asks one
-  round, writes the bundle, enables, and prints the coverage table.
+  off, self-tested or not; then the prose rules in CLAUDE.md that could move up. With apply:
+  asks once, then implements the chosen rows, one sync, one self-test, the table again with
+  the new grades. With -repo in a repo that has no rules.json yet: the first run, which finds
+  the repo's rules, asks one round, writes the bundle, enables, and prints the coverage table.
 disable-model-invocation: true
-argument-hint: "[-repo] [report-only] [languages...]"
+argument-hint: "[-repo] [apply] [report-only] [languages...]"
 allowed-tools:
   - Read
   - Glob
@@ -46,7 +47,32 @@ phrases, never a rung number, hook name, or field name.
    `${CLAUDE_PLUGIN_ROOT}/references/classify.md`. No commands in the table. Move nothing.
    A rule that is checkable only when reworded gets Solution `reword, then <solution>`; list
    each rewording under the table, one line: old → new.
-4. Close with one line: N rules can improve, M are at their best, K to delete. Nothing else.
+4. Close with one line: N rules can improve, M are at their best, K to delete. Nothing else,
+   unless `apply` was given.
+
+## `apply`: implement the table
+
+With `apply` in the arguments, after the table ask **once** with `AskUserQuestion`: apply all
+rows, pick rows (multi-select, each row a choice), or none. Then, for the chosen rows:
+
+1. Rows with a Solution other than `none` / `delete it`: write the entry into `rules.json`
+   (the scope the row belongs to; `-repo` rows into the repo's, the rest into the user's), the
+   user's wording as `rule` / `reason`, the rewording where the table said `reword`, an `id`,
+   and for code rules a `selftest` line. Follow `${CLAUDE_PLUGIN_ROOT}/references/classify.md`
+   for the entry shape. Do not print each entry; count them.
+2. Rows with `delete it`: remove the sentence from the file it lives in (CLAUDE.md, a memory
+   file). Show the exact lines removed, before and after, in one diff block.
+3. Rows that moved: replace the sentence in its old file with one line, "held by rules.json:
+   <id>", so the file stops carrying a rule the harness now holds. Same diff block.
+4. Once, at the end: `rules.py enable` for a repo config (print its commands first) or
+   `rules.py sync` for the user's; then `rules.py selftest`, output verbatim, fixed until PASS.
+5. One live probe of one refuse or deny rule; show the refusal.
+6. Print the table again with Grade set to the new grade and Problem / Solution / Change /
+   Improvement recomputed. Every row that was applied should now read `none`, `none`, `none`,
+   and the same grade twice. Close with: N applied, K deleted, M left as they were.
+
+Never apply a row the user did not choose. Never delete a sentence the table did not mark
+`delete it`.
 
 ## The first run (`-repo`, no `.claude/rules.json` yet)
 
