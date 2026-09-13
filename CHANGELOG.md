@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 — 2026-09-12
+
+- Five more mechanisms, each an entry in `rules.json` and a row in the audit:
+  `permissions.ask` / `.deny` (written into settings.json by `sync`; A / A+), `judge` (a
+  prompt hook on PreToolUse, one per rule, `if`-filtered; A-), `languages.<lang>.lsp` (the
+  official code-intelligence plugin, checked by selftest; B+), `watch` (FileChanged on literal
+  files, any writer; a failure is reported and blocks at the next Stop; B), `agents`
+  (`disallowedTools` written into a subagent's frontmatter; A).
+- Grades carry +/-: A+ A A- B+ B C C- D F, defined by how reliably the rule holds.
+- `sync` owns exactly what it wrote in settings.json (hooks by statusMessage, permission
+  strings by the list it recorded) and leaves the rest alone.
+- Tests: 130 assertions; four more mutants killed (ask/deny ownership, watch clear, agent
+  frontmatter, judge `if`). 34/34.
+
+
 ## 0.4.0 — 2026-09-12
 
 - Three commands instead of eight: `/rules:add-rule [-repo] "<rule>"`,

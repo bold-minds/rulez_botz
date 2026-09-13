@@ -65,6 +65,48 @@ hook on Stop that `rules.py sync` writes into that scope's `settings.json` (owne
 reply, one fast-model call per Stop. Behaviour rules from **both** scopes apply when both
 configs exist; code rules take the project config only.
 
+## permissions, judge, watch, agents, lsp
+
+```json
+"permissions": {
+  "ask":  [{ "id": "ask-push",  "rule": "Bash(git push *)",         "reason": "Ask me before any push." }],
+  "deny": [{ "id": "no-force",  "rule": "Bash(git push --force *)", "reason": "Never force-push." }]
+},
+"judge": [
+  { "id": "gen-dir", "rule": "Files under generated/ are only edited by running the generator.", "tools": "Edit|Write", "if": "Edit(generated/**)" }
+],
+"watch": [
+  { "id": "csv-lf", "paths": ["data.csv"], "run": "! grep -q \"$(printf '\\r')\" {file}", "reason": "data.csv must use LF line endings." }
+],
+"agents": [
+  { "id": "reviewer-readonly", "agent": "reviewer", "disallowedTools": ["Edit", "Write"], "reason": "The reviewer never edits." }
+],
+"languages": { "go": { "paths": ["**/*.go"], "lsp": "gopls-lsp", "lspBinary": "gopls" } }
+```
+
+`permissions.ask` / `.deny`: permission-rule strings (`Tool` or `Tool(pattern)`) that `sync`
+writes into that scope's `settings.json` `permissions.ask` / `.deny`. `sync` owns only the
+strings it wrote (recorded in the trust table) and leaves the user's own entries alone. Grade A
+(ask: a human decides) and A+ (deny: the client refuses, plugin off too).
+
+`judge`: a prompt hook on PreToolUse that `sync` writes into `settings.json`, one hook group
+per entry: `tools` is the matcher (default `Edit|Write|Bash`), `if` an optional permission-rule
+filter. `ok:false` denies the call and returns the reason to Claude (`continueOnBlock`). One
+fast-model call per matching call. Grade A-: a model judges, before it runs.
+
+`watch`: literal file paths (not globs) the harness watches however they change; `run` is
+executed on the changed file (`{file}`, `{relfile}`, `{dir}`, `{root}`, `{pkg}`) and a failure
+is recorded, then reported once at the next Stop or task completion as a block. Needs trust.
+Grade B.
+
+`agents`: `sync` writes `disallowedTools: ...` into the named subagent's frontmatter
+(`.claude/agents/<name>.md` for project scope, `~/.claude/agents/` for user). Only that line
+changes. Disabling the entry does not restore the tools; edit the file. Grade A.
+
+`languages.<lang>.lsp` / `lspBinary`: the official code-intelligence plugin for the language
+and the binary it needs. `selftest` fails until `claude plugin install <lsp>@claude-plugins-official`
+has run and the binary is on PATH. Grade B+: diagnostics after every edit, automatic.
+
 ## ids and enabled
 
 Every entry (`refuse`, `post`, `bash.refuse`, `paths.refuse`, `gate`, `behaviour`) may carry

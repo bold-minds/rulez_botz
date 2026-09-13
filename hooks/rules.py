@@ -131,7 +131,10 @@ def strip_disabled(cfg):
         lang["post"] = [c for c in lang.get("post") or [] if is_on(c)]
     if cfg.get("gate") and not is_on(cfg["gate"]):
         cfg["gate"] = {}
-    cfg["behaviour"] = [b for b in cfg.get("behaviour") or [] if is_on(b)]
+    for key in ("behaviour", "judge", "watch", "agents"):
+        cfg[key] = [b for b in cfg.get(key) or [] if is_on(b)]
+    perms = cfg.get("permissions") or {}
+    cfg["permissions"] = {k: [r for r in perms.get(k) or [] if is_on(r)] for k in ("ask", "deny")}
     return cfg
 
 
@@ -180,6 +183,8 @@ def save_config(cfg):
 def has_commands(cfg):
     if (cfg.get("gate") or {}).get("command"):
         return True
+    if any(w.get("run") for w in cfg.get("watch") or []):
+        return True
     return any(lang.get("post") for lang in (cfg.get("languages") or {}).values())
 
 
@@ -195,7 +200,10 @@ def count_rules(cfg):
         n += len(lang.get("refuse") or []) + len(lang.get("post") or [])
     if (cfg.get("gate") or {}).get("command"):
         n += 1
-    n += len(cfg.get("behaviour") or [])
+    for key in ("behaviour", "judge", "watch", "agents"):
+        n += len(cfg.get(key) or [])
+    perms = cfg.get("permissions") or {}
+    n += len(perms.get("ask") or []) + len(perms.get("deny") or [])
     return n
 
 
@@ -237,8 +245,58 @@ def session_start(cfg, project):
         line = (f"rules: {cfg['_scope']} config {cfg['_path']} loaded, {count_rules(cfg)} rules, "
                 + ("commands trusted" if cfg["_trusted"] else "NOT trusted: commands skipped until `rules.py enable`"))
     ctx = rules_context(behaviour_rules(project, when="always"), "Standing rules from the user (rules.json), in force for this whole session:")
-    print(json.dumps({"systemMessage": line, "hookSpecificOutput": {"hookEventName": "SessionStart",
-                                                                     "additionalContext": line + ("\n\n" + ctx if ctx else "")}}))
+    out = {"hookEventName": "SessionStart", "additionalContext": line + ("\n\n" + ctx if ctx else "")}
+    watched = watch_paths(cfg, project)
+    if watched:
+        out["watchPaths"] = watched
+    print(json.dumps({"systemMessage": line, "hookSpecificOutput": out}))
+
+
+# ---------------------------------------------------------------- watch (FileChanged)
+# A watched file is checked however it changes: Edit, a Bash heredoc, a script,
+# an outside process. FileChanged has no decision control, so a failing check
+# is recorded and the next Stop or task completion reports it and blocks.
+
+def watch_paths(cfg, project):
+    if not cfg or cfg["_disabled"]:
+        return []
+    out = []
+    for w in cfg.get("watch") or []:
+        for p in as_list(w.get("paths")):
+            out.append(norm(os.path.join(project, p)))
+    return out
+
+
+def watch_state_file(ev, project):
+    return state_file(ev, project) + "-watch"
+
+
+def file_changed(cfg, ev, project):
+    changed = ev.get("file_path")
+    if not changed:
+        return
+    rel, abs_path = rel_path(project, changed)
+    if rel is None:
+        return
+    if not cfg["_trusted"]:
+        return
+    sf = watch_state_file(ev, project)
+    pending = read_state(sf)
+    for w in cfg.get("watch") or []:
+        if not any(norm(os.path.join(project, p)) == abs_path for p in as_list(w.get("paths"))):
+            continue
+        cmd = substitute(w["run"], project, rel, abs_path)
+        rc, out, err = run(cmd, project, w.get("env"), w.get("timeout", DEFAULT_CHECK_TIMEOUT))
+        key = f"{w.get('id') or w['run']}::{rel}"
+        if rc != 0 or (w.get("failOnOutput") and out.strip()):
+            pending[key] = f"$ {cmd}\n{tail(out + err) or f'(exit {rc}, no output)'}\n{w.get('reason', '')}".rstrip()
+        else:
+            pending.pop(key, None)
+    write_state(sf, pending)
+
+
+def watch_failures(ev, project):
+    return read_state(watch_state_file(ev, project))
 
 
 def prompt_submit(project):
@@ -267,33 +325,127 @@ def settings_path(scope, project):
     return os.path.join(CONFIG_HOME, "settings.json") if scope == "user" else os.path.join(project, ".claude", "settings.json")
 
 
+JUDGE_MARK = "rules: judging before it runs: "
+
+
+def judge_prompt(j):
+    return (
+        "You are judging one tool call Claude is about to make, before it runs, against one rule "
+        "from the user. The hook input JSON is: $ARGUMENTS . tool_name and tool_input describe the call.\n\n"
+        f"Rule: {j['rule']}\n\n"
+        "Answer ok:false with a reason naming the rule and what to do instead only if this call "
+        "clearly breaks it. Answer ok:true if it complies or the rule does not apply to this call. "
+        "Never block for something the rule does not say."
+    )
+
+
+def ours(h):
+    sm = h.get("statusMessage") or ""
+    return sm == CHECK_MARK or sm.startswith(JUDGE_MARK)
+
+
+def managed_key(sp):
+    return "managed:" + sp
+
+
 def sync(project):
-    # Regenerates the Stop prompt hook that judges replies against `check` rules,
-    # per scope, in that scope's settings.json. Owns exactly one entry, found by
-    # its statusMessage; leaves everything else in the file alone.
+    # Regenerates, per scope, in that scope's settings.json:
+    #   Stop prompt hook       <- behaviour rules with check: true
+    #   PreToolUse prompt hooks <- judge rules, one hook group each
+    #   permissions.ask / .deny <- the config's permission rules
+    # Owns only what it wrote: hooks by their statusMessage, permission strings
+    # by the list it recorded last time in the trust table. Everything else in
+    # the file is left alone.
     for cfg in load_all_configs(project):
-        rules = [b for b in cfg.get("behaviour") or [] if is_on(b) and b.get("check")] if not cfg["_disabled"] else []
+        off = cfg["_disabled"]
+        checks = [b for b in cfg.get("behaviour") or [] if is_on(b) and b.get("check")] if not off else []
+        judges = [j for j in cfg.get("judge") or [] if is_on(j)] if not off else []
+        perms = cfg.get("permissions") or {}
+        asks = [r["rule"] for r in perms.get("ask") or [] if is_on(r)] if not off else []
+        denies = [r["rule"] for r in perms.get("deny") or [] if is_on(r)] if not off else []
         sp = settings_path(cfg["_scope"], project)
         try:
             with open(sp) as f:
                 settings = json.load(f)
         except (OSError, ValueError):
             settings = {}
+
         hooks = settings.setdefault("hooks", {})
-        stop = [g for g in hooks.get("Stop", []) if not any(h.get("statusMessage") == CHECK_MARK for h in g.get("hooks", []))]
-        if rules:
-            stop.append({"hooks": [{"type": "prompt", "prompt": check_prompt(rules), "timeout": 60, "statusMessage": CHECK_MARK}]})
-        if stop:
-            hooks["Stop"] = stop
-        else:
-            hooks.pop("Stop", None)
+        for event in ("Stop", "PreToolUse"):
+            kept = [g for g in hooks.get(event, []) if not any(ours(h) for h in g.get("hooks", []))]
+            if event == "Stop" and checks:
+                kept.append({"hooks": [{"type": "prompt", "prompt": check_prompt(checks), "timeout": 60, "statusMessage": CHECK_MARK}]})
+            if event == "PreToolUse":
+                for j in judges:
+                    group = {"matcher": j.get("tools", "Edit|Write|Bash"),
+                             "hooks": [{"type": "prompt", "prompt": judge_prompt(j), "timeout": 30,
+                                        "continueOnBlock": True, "statusMessage": JUDGE_MARK + (j.get("id") or j["rule"][:40])}]}
+                    if j.get("if"):
+                        group["hooks"][0]["if"] = j["if"]
+                    kept.append(group)
+            if kept:
+                hooks[event] = kept
+            else:
+                hooks.pop(event, None)
         if not hooks:
             settings.pop("hooks", None)
+
+        table = trust_table()
+        previous = table.get(managed_key(sp)) or {}
+        permissions = settings.setdefault("permissions", {})
+        for kind, wanted in (("ask", asks), ("deny", denies)):
+            current = [r for r in permissions.get(kind, []) if r not in (previous.get(kind) or [])]
+            current += [r for r in wanted if r not in current]
+            if current:
+                permissions[kind] = current
+            else:
+                permissions.pop(kind, None)
+        if not permissions:
+            settings.pop("permissions", None)
+        table[managed_key(sp)] = {"ask": asks, "deny": denies}
+        write_trust_table(table)
+
         os.makedirs(os.path.dirname(sp), exist_ok=True)
         with open(sp, "w") as f:
             json.dump(settings, f, indent=2)
             f.write("\n")
-        print(f"rules sync: {len(rules)} checked rule(s) -> Stop prompt hook in {sp}")
+        sync_agents(cfg, project)
+        print(f"rules sync: {len(checks)} reply check(s), {len(judges)} judge(s), {len(asks)} ask, {len(denies)} deny -> {sp}")
+
+
+def agent_file(cfg, project, name):
+    base = os.path.join(project, ".claude", "agents") if cfg["_scope"] == "project" else os.path.join(CONFIG_HOME, "agents")
+    return os.path.join(base, name + ".md")
+
+
+def sync_agents(cfg, project):
+    # Takes tools away from a subagent by writing `disallowedTools` into its
+    # frontmatter. Only that line changes. A disabled entry restores nothing:
+    # the user removes the line by hand if they want the tools back.
+    for a in cfg.get("agents") or []:
+        if not is_on(a) or cfg["_disabled"]:
+            continue
+        path = agent_file(cfg, project, a["agent"])
+        if not os.path.isfile(path):
+            print(f"rules sync: no agent file {path}; `{a['agent']}` untouched")
+            continue
+        with open(path) as f:
+            text = f.read()
+        if not text.startswith("---\n"):
+            print(f"rules sync: {path} has no frontmatter; untouched")
+            continue
+        end = text.find("\n---", 4)
+        if end == -1:
+            continue
+        head, body = text[4:end], text[end:]
+        wanted = "disallowedTools: " + ", ".join(as_list(a.get("disallowedTools")))
+        lines = [l for l in head.split("\n") if not l.startswith("disallowedTools:")]
+        lines.append(wanted)
+        new = "---\n" + "\n".join(lines) + body
+        if new != text:
+            with open(path, "w") as f:
+                f.write(new)
+            print(f"rules sync: {path}: {wanted}")
 
 
 # ---------------------------------------------------------------- list and toggles
@@ -318,6 +470,20 @@ def all_entries(cfg):
         if b.get("check"):
             mech += " + Stop prompt-hook check"
         out.append((b.get("id"), "behaviour", mech, is_on(b), b))
+    perms = cfg.get("permissions") or {}
+    for r in perms.get("ask") or []:
+        out.append((r.get("id"), "ask", "permissions.ask (a human decides)", is_on(r), r))
+    for r in perms.get("deny") or []:
+        out.append((r.get("id"), "deny", "permissions.deny (client, plugin off too)", is_on(r), r))
+    for j in cfg.get("judge") or []:
+        out.append((j.get("id"), "judge", "PreToolUse prompt hook (a model judges first)", is_on(j), j))
+    for w in cfg.get("watch") or []:
+        out.append((w.get("id"), "watch", "FileChanged check, reported at Stop", is_on(w), w))
+    for a in cfg.get("agents") or []:
+        out.append((a.get("id"), "agent", f"disallowedTools on {a.get('agent')}", is_on(a), a))
+    for name, lang in (cfg.get("languages") or {}).items():
+        if lang.get("lsp"):
+            out.append((lang.get("lspId", name + "-lsp"), name, f"LSP plugin {lang['lsp']} (diagnostics after every edit)", True, {"rule": f"{name}: type errors surfaced after every edit"}))
     return out
 
 
@@ -687,7 +853,21 @@ def mark_touched(ev, project):
         write_state(sf, state)
 
 
+def block(mode, reason):
+    if mode == "task":
+        sys.stderr.write(reason + "\n")
+        sys.exit(2)
+    print(json.dumps({"decision": "block", "reason": reason}))
+    sys.exit(0)
+
+
 def gate(cfg, ev, project, mode):
+    # Watched files first: a failing check recorded by FileChanged blocks here,
+    # once, and is cleared so the next Stop after a fix goes through.
+    failures = watch_failures(ev, project)
+    if failures and cfg["_trusted"]:
+        write_state(watch_state_file(ev, project), {})
+        block(mode, "rules: a watched file failed its check. Fix it before you are done.\n\n" + "\n\n".join(failures.values()))
     g = cfg.get("gate")
     if not g or not g.get("command"):
         return
@@ -837,6 +1017,66 @@ def selftest(cfg, project):
     else:
         row("gate: none configured", "Stop / TaskCompleted", "SKIP nothing gates 'done'")
 
+    for w in cfg.get("watch") or []:
+        for p in as_list(w.get("paths")):
+            ap = os.path.join(project, p)
+            row(f"watch: {p}", "FileChanged check, reported at Stop",
+                "ok" if os.path.isfile(ap) else f"FAIL {p} is not a file (watch takes literal file paths, not globs)")
+        if w.get("run"):
+            row(f"watch: `{w['run']}`", "FileChanged check", check_tool(project, w["run"]))
+
+    sp_cache = {}
+    perms = cfg.get("permissions") or {}
+    for kind in ("ask", "deny"):
+        for r in perms.get(kind) or []:
+            sp = settings_path(cfg["_scope"], project)
+            if sp not in sp_cache:
+                try:
+                    with open(sp) as f:
+                        sp_cache[sp] = json.load(f)
+                except (OSError, ValueError):
+                    sp_cache[sp] = {}
+            present = r["rule"] in ((sp_cache[sp].get("permissions") or {}).get(kind) or [])
+            shape = re.match(r"^[A-Za-z_]+(\(.*\))?$", r["rule"]) is not None
+            row(f"{kind}: {r['rule']}", f"permissions.{kind}",
+                "ok" if present and shape else ("FAIL not in settings.json; run `rules.py sync`" if shape else "FAIL not a permission rule (Tool or Tool(pattern))"))
+
+    for j in cfg.get("judge") or []:
+        sp = settings_path(cfg["_scope"], project)
+        try:
+            with open(sp) as f:
+                groups = (json.load(f).get("hooks") or {}).get("PreToolUse") or []
+        except (OSError, ValueError):
+            groups = []
+        mark = JUDGE_MARK + (j.get("id") or j["rule"][:40])
+        present = any(h.get("statusMessage") == mark for g in groups for h in g.get("hooks", []))
+        row(f"judge: {j['rule'][:60]}", "PreToolUse prompt hook", "ok" if present else "FAIL not in settings.json; run `rules.py sync`")
+
+    for a in cfg.get("agents") or []:
+        path = agent_file(cfg, project, a["agent"])
+        if not os.path.isfile(path):
+            row(f"agent: {a['agent']}", "disallowedTools", f"FAIL no agent file at {path}")
+            continue
+        with open(path) as f:
+            head = f.read().split("\n---", 2)[0]
+        want = ", ".join(as_list(a.get("disallowedTools")))
+        row(f"agent: {a['agent']} without {want}", "disallowedTools",
+            "ok" if f"disallowedTools: {want}" in head else "FAIL frontmatter does not carry it; run `rules.py sync`")
+
+    installed = None
+    for name, lang in (cfg.get("languages") or {}).items():
+        if not lang.get("lsp"):
+            continue
+        if installed is None:
+            rc, out, _ = run("claude plugin list --json", project, timeout=30)
+            installed = out if rc == 0 else ""
+        plugin = lang["lsp"]
+        binary = lang.get("lspBinary")
+        ok = plugin.split("@")[0] in installed and (not binary or which(binary))
+        row(f"{name}: LSP plugin {plugin}", "diagnostics after every edit",
+            "ok" if ok else (f"FAIL plugin not installed: claude plugin install {plugin}@claude-plugins-official" if plugin.split("@")[0] not in installed
+                             else f"FAIL `{binary}` not on PATH"))
+
     if has_commands(cfg):
         row("trust: commands may run on this machine", "rules-trusted.json",
             "ok" if cfg["_trusted"] else "FAIL not trusted; read the commands, then `rules.py enable`")
@@ -912,6 +1152,8 @@ def main():
         pre_bash(cfg, ev)
     elif event == "post-edit":
         post_edit(cfg, ev, project)
+    elif event == "file-changed":
+        file_changed(cfg, ev, project)
     elif event == "gate":
         gate(cfg, ev, project, sys.argv[2] if len(sys.argv) > 2 else "stop")
     else:

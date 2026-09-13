@@ -1,6 +1,6 @@
 {
   "name": "rules",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "description": "Rules about how code is written, held by the harness instead of by prose. /rules:audit-repo sets a repo up, /rules:add-rule adds one rule, /rules:enable and /rules:disable switch it on and off per machine. One config file drives PreToolUse refusals, PostToolUse checks, and a Stop/TaskCompleted gate; selftest proves it.",
   "author": {
     "name": "Bold Minds"

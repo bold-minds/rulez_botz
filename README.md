@@ -34,18 +34,23 @@ All three are invoked by you; Claude never runs them on its own.
 
 ## Where a rule lands
 
-| You say | Mechanism | Who holds it |
+| You say | Grade | Mechanism |
 | :-- | :-- | :-- |
-| "my pronouns are they/them" | injected at every session start and after compaction; checked after every reply | harness delivers, a fast model checks |
-| "answer in TLDR form" | injected on every prompt; optionally checked after every reply | harness delivers, a fast model checks |
-| "every fact must be checked" | injected every session; checked after every reply, a breach sends Claude back | a fast model checks |
-| "no panic outside main" | the edit is refused before it lands | client |
-| "never sed -i" | the command is refused, and denied even with the plugin off | client |
-| "gofmt clean" | runs after every edit to a Go file, failure attached to the result | harness |
-| "tests green before done" | the repo's gate runs before Claude may stop or close a task | harness |
-| "prefer small functions" | one prose line, loaded only for that language, labelled prose | the model |
+| "never sed -i" | A+ | the command is denied by the client, even with the plugin off, and refused with your reason |
+| "ask me before any push" | A | a permission prompt: a human decides |
+| "the reviewer never edits" | A | the tools are removed from that subagent |
+| "no panic outside main" | A | the edit is refused before it lands |
+| "don't edit generated/ by hand" | A- | a fast model judges the edit before it runs |
+| "no type errors" | B+ | the language server reports after every edit |
+| "gofmt clean" | B+ | runs after every edit to a Go file, failure attached to the result |
+| "my pronouns are they/them" | B | injected every session; a fast model checks every reply |
+| "answer in TLDR form" | B | injected every prompt; checked after every reply |
+| "data.csv stays LF" | B | checked however the file changes, reported at the next stop |
+| "tests green before done" | B | the repo's gate runs before Claude may stop or close a task |
+| "prefer small functions" | D | one prose line, loaded only for that language |
 
-The full ladder, with the docs each rung rests on: `references/ladder.md`. How a rule is
+Grades are how reliably the rule holds: A+ to F, defined in `references/plain-words.md`.
+The full ladder with the docs each mechanism rests on: `references/ladder.md`. How a rule is
 classified: `references/classify.md`.
 
 ## Install
@@ -92,11 +97,11 @@ would its Makefile before enabling it; `enable` prints the commands first. Place
 
 ```
 python3 hooks/rules.py selftest       # every refuse rule fires on its selftest line; every tool exists; the gate is runnable; timeouts fit; trusted
-tests/verify.sh                       # black-box: 108 assertions, synthetic hook events through the real script, no model
+tests/verify.sh                       # black-box: 130 assertions, synthetic hook events through the real script, no model
 claude plugin eval . --scaffold --allow-tools Edit Write Read Glob   # live: Claude tries the forbidden edit and is refused
 ```
 
-Mutants killed by `tests/verify.sh`, one line each, listed in the CHANGELOG: 30/30. A crash
+Mutants killed by `tests/verify.sh`, one line each, listed in the CHANGELOG: 34/34. A crash
 in the script is a killed mutant too: every failure fails closed.
 
 `claude plugin eval` runs each case in a sandbox with only the plugin loaded; the case's own

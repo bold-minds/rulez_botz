@@ -7,7 +7,7 @@ Roots: `pyproject.toml`, `setup.py`, `requirements.txt`.
 | :-- | :-- | :-- | :-- | :-- |
 | lint | `cd {root} && ruff check {file}` | `ruff` | 4 | on if ruff config exists |
 | formatted | `cd {root} && ruff format --check {file}` | `ruff` | 4 | on if ruff config exists |
-| types | LSP plugin `pyright-lsp@claude-plugins-official` | `pyright-langserver` on PATH | 5 | install |
+| types | `"lsp": "pyright-lsp", "lspBinary": "pyright-langserver"` on the language, and `claude plugin install pyright-lsp@claude-plugins-official` | `pyright-langserver` on PATH | B+ | install |
 | types (whole project) | `cd {root} && mypy {pkg}` or `pyright` | config | 3 (gate) | gate |
 
 Refuse rules commonly ruled on:

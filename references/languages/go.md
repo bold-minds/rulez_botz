@@ -9,7 +9,7 @@ Globs: `**/*.go`. Exclude by default: `**/vendor/**`, `**/*.pb.go`, `**/*_gen.go
 | vet | `cd {root} && go vet {pkg}` | `go` | 4 | on |
 | lint | `cd {root} && golangci-lint run {pkg}` | `golangci-lint` + `.golangci.yml` | 4 | on if config exists |
 | imports grouped | `goimports -l {file}` (`failOnOutput`) | `goimports` | 4 | off |
-| compile + types | LSP plugin `gopls-lsp@claude-plugins-official` | `gopls` on PATH | 5 | install |
+| compile + types | `"lsp": "gopls-lsp", "lspBinary": "gopls"` on the language, and `claude plugin install gopls-lsp@claude-plugins-official` | `gopls` on PATH | B+ | install |
 | tests of the package | `cd {root} && go test -count=1 {pkg}` | `go` | 4 | off (slow; belongs to the gate) |
 
 Refuse rules that Go projects commonly rule on:

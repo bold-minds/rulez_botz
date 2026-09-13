@@ -351,6 +351,77 @@ has   "user-scope behaviour rules apply alongside a project config" 'user-level 
 rm "$HOME/.claude/rules.json"
 cd "$REPO"
 
+echo "# ask / deny / judge / watch / agents / lsp"
+FIVE="$TMP/five"; mkdir -p "$FIVE/.claude/agents" && cd "$FIVE" && git init -q
+cat > .claude/rules.json <<'JSON'
+{
+  "permissions": {
+    "ask": [{"id": "ask-push", "rule": "Bash(git push *)", "reason": "ask me before any push"}],
+    "deny": [{"id": "no-force", "rule": "Bash(git push --force *)", "reason": "never force-push"},
+             {"id": "off-deny", "rule": "Bash(rm -rf *)", "reason": "off", "enabled": false}]
+  },
+  "judge": [{"id": "gen-dir", "rule": "Files under generated/ are only edited by running the generator.", "tools": "Edit|Write", "if": "Edit(generated/**)"}],
+  "watch": [{"id": "csv-lf", "paths": ["data.csv"], "run": "! grep -q \"$(printf '\\r')\" {file}", "reason": "data.csv must use LF line endings"}],
+  "agents": [{"id": "reviewer-readonly", "agent": "reviewer", "disallowedTools": ["Edit", "Write"], "reason": "the reviewer never edits"}],
+  "languages": {"go": {"paths": ["**/*.go"], "lsp": "gopls-lsp", "lspBinary": "gopls-does-not-exist-xyz"}}
+}
+JSON
+printf -- '---\nname: reviewer\ndescription: reviews\ntools: Read, Grep\n---\n\nYou review.\n' > .claude/agents/reviewer.md
+printf 'a,b\n1,2\n' > data.csv
+printf '{"permissions":{"allow":["Bash(ls *)"],"deny":["Read(.env)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo theirs"}]}]}}' > .claude/settings.json
+git add -A && git -c user.email=t@t -c user.name=t commit -qm init
+(ev enable >/dev/null)
+S5='"session_id":"s5","scratchpad_dir":"'"$TMP"'"'
+out=$(ev sync)
+has   "sync reports ask and deny" '1 ask, 1 deny' "$out"
+python3 - <<'PY' && { pass=$((pass+1)); echo "ok   sync: ask and deny rules added, theirs kept, disabled deny not added"; } || { fail=$((fail+1)); echo "FAIL sync permissions: $(cat .claude/settings.json)"; }
+import json
+s=json.load(open('.claude/settings.json')); p=s['permissions']
+assert p['allow']==['Bash(ls *)'], p
+assert 'Read(.env)' in p['deny'] and 'Bash(git push --force *)' in p['deny'] and 'Bash(rm -rf *)' not in p['deny'], p
+assert p['ask']==['Bash(git push *)'], p
+PY
+python3 - <<'PY' && { pass=$((pass+1)); echo "ok   sync: judge hook written beside theirs, with if and continueOnBlock"; } || { fail=$((fail+1)); echo "FAIL judge hook: $(cat .claude/settings.json)"; }
+import json
+s=json.load(open('.claude/settings.json')); groups=s['hooks']['PreToolUse']
+assert any(h.get('command')=='echo theirs' for g in groups for h in g['hooks'])
+ours=[h for g in groups for h in g['hooks'] if (h.get('statusMessage') or '').startswith('rules: judging')]
+assert len(ours)==1 and ours[0]['type']=='prompt' and ours[0]['if']=='Edit(generated/**)' and ours[0]['continueOnBlock'] is True and 'generator' in ours[0]['prompt'], ours
+PY
+grep -q '^disallowedTools: Edit, Write$' .claude/agents/reviewer.md && grep -q '^tools: Read, Grep$' .claude/agents/reviewer.md && { pass=$((pass+1)); echo "ok   sync: agent frontmatter gained disallowedTools, other lines kept"; } || { fail=$((fail+1)); echo "FAIL agent frontmatter: $(cat .claude/agents/reviewer.md)"; }
+out=$(ev sync)
+python3 -c "import json;p=json.load(open('.claude/settings.json'))['permissions'];assert p['ask'].count('Bash(git push *)')==1 and p['deny'].count('Bash(git push --force *)')==1" && { pass=$((pass+1)); echo "ok   sync twice does not duplicate"; } || { fail=$((fail+1)); echo "FAIL duplicated on second sync"; }
+out=$(ev disable-rule ask-push)
+python3 -c "import json;p=json.load(open('.claude/settings.json'))['permissions'];assert 'ask' not in p and 'Read(.env)' in p['deny']" && { pass=$((pass+1)); echo "ok   disabling the ask rule removes only our ask entry"; } || { fail=$((fail+1)); echo "FAIL ask removal: $(cat .claude/settings.json)"; }
+(ev enable-rule ask-push >/dev/null)
+out=$(CWD="$FIVE" E "$S5" | ev session-start)
+has   "session-start returns watchPaths for the watched file" '"watchPaths": ["'"$FIVE"'/data.csv"]' "$out"
+printf 'a,b\r\n1,2\r\n' > data.csv
+out=$(CWD="$FIVE" E "$S5"',"file_path":"'"$FIVE"'/data.csv"' | ev file-changed)
+silent "file-changed itself is silent (no decision control)" "$out"
+out=$(CWD="$FIVE" E "$S5" | ev gate stop)
+has   "the next Stop reports the failed watch check and blocks" 'data.csv must use LF' "$out"
+out=$(CWD="$FIVE" E "$S5" | ev gate stop)
+silent "reported once; the next Stop is clear" "$out"
+printf 'a,b\n1,2\n' > data.csv
+out=$(CWD="$FIVE" E "$S5"',"file_path":"'"$FIVE"'/data.csv"' | ev file-changed)
+out=$(CWD="$FIVE" E "$S5" | ev gate stop)
+silent "a passing watch check records nothing" "$out"
+out=$(ev selftest 2>&1)
+has   "selftest: ask rule present" 'ask: Bash(git push *)' "$out"
+has   "selftest: judge hook present" 'judge: Files under generated/' "$out"
+has   "selftest: agent carries disallowedTools" 'agent: reviewer without Edit, Write' "$out"
+has   "selftest: watch file exists" 'watch: data.csv' "$out"
+has   "selftest: LSP plugin row" 'go: LSP plugin gopls-lsp' "$out"
+lacks "selftest: no FAIL except the missing LSP binary" 'FAIL not in settings' "$out"
+out=$(ev list)
+has   "list shows ask" 'ask-push' "$out"
+has   "list shows judge" 'gen-dir' "$out"
+has   "list shows watch" 'csv-lf' "$out"
+has   "list shows agent" 'reviewer-readonly' "$out"
+has   "list shows lsp" 'go-lsp' "$out"
+cd "$REPO"
+
 echo "----"
 echo "passed $pass, failed $fail"
 [[ $fail -eq 0 ]]

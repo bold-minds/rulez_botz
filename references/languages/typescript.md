@@ -8,7 +8,7 @@ Globs: `**/*.{ts,tsx,js,jsx,mts,cts}`. Exclude: `**/node_modules/**`, `**/dist/*
 | formatted (prettier) | `{"run": "cd {root} && npx --no-install prettier --list-different {file}", "failOnOutput": true}` | prettier in `devDependencies` + config | 4 | on if config exists |
 | formatted (biome) | `cd {root} && npx --no-install biome format {file}` | `biome.json` | 4 | on if config exists |
 | lint | `cd {root} && npx --no-install eslint {file}` | `eslint.config.*` | 4 | on if config exists |
-| types | LSP plugin `typescript-lsp@claude-plugins-official` | `typescript-language-server` on PATH | 5 | install |
+| types | `"lsp": "typescript-lsp", "lspBinary": "typescript-language-server"` on the language, and `claude plugin install typescript-lsp@claude-plugins-official` | `typescript-language-server` on PATH | B+ | install |
 | whole-project typecheck | `tsc --noEmit -p {root}` | `tsconfig.json` | 3 (gate, too slow per edit) | gate |
 
 `--no-install` makes a missing tool fail loudly instead of downloading one; a check that would
