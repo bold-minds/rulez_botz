@@ -382,7 +382,11 @@ out=$(python3 "$PY" turn-summary "$TR")
 has   "turn-summary starts at the last human message" 'HUMAN MESSAGE (start of turn): second question' "$out"
 has   "turn-summary lists the turn's tool calls in order" '1. Bash: grep -n main main.go' "$out"
 has   "turn-summary lists the Write with its path" '2. Write: /p/notes.md' "$out"
-lacks "turn-summary excludes the previous turn's calls" '/old/a.go' "$out"
+python3 -c "
+s=open('/dev/stdin').read(); a=s.index('TOOL CALLS THIS TURN'); b=s.index('READ OR RUN EARLIER'); c=s.index('FINAL REPLY')
+assert '/old/a.go' not in s[a:b], 'previous turn leaked into this turn'
+assert '- Read: /old/a.go' in s[b:c], 'earlier read missing from the session section'
+" <<<"$out" && { pass=$((pass+1)); echo "ok   turn-summary keeps the previous turn's Read out of this turn but lists it as earlier evidence"; } || { fail=$((fail+1)); echo "FAIL earlier-evidence section: ${out:0:600}"; }
 has   "turn-summary ends with the final reply" 'FINAL REPLY:
 main.go defines main().' "$out"
 has   "turn-summary counts" 'TOOL CALLS THIS TURN (2)' "$out"
