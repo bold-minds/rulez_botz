@@ -306,6 +306,25 @@ def prompt_submit(project):
 
 
 CHECK_MARK = "rules: checking the reply against your rules"
+TRANSCRIPT_MARK = "rules: checking the turn's transcript against your rules"
+
+
+def transcript_prompt(rules):
+    # An agent hook: unlike a prompt hook it can read files, so it judges what
+    # Claude did this turn (the tool calls in transcript_path), not only what
+    # it said. For rules like "never state a fact without reading the file".
+    lines = "\n".join(f"{i + 1}. {b['rule']}" for i, b in enumerate(rules))
+    return (
+        "You are checking the turn Claude just finished against the user's standing rules, "
+        "using the transcript, not only the final reply. The hook input JSON is: $ARGUMENTS . "
+        "Read the file at transcript_path (JSON lines; the last entries are this turn): the tool "
+        "calls show what Claude read, ran, and wrote; last_assistant_message is the reply.\n\n"
+        f"Rules:\n{lines}\n\n"
+        "Answer ok:false with a reason naming the rule and the specific claim or action that breaks "
+        "it, only when the transcript clearly shows the breach. Answer ok:true if it complies, if the "
+        "reply is itself a correction, if the reply is a question to the user, or if the rule cannot "
+        "apply to this turn. Never fail a turn for something the rules do not say."
+    )
 
 
 def check_prompt(rules):
@@ -341,7 +360,7 @@ def judge_prompt(j):
 
 def ours(h):
     sm = h.get("statusMessage") or ""
-    return sm == CHECK_MARK or sm.startswith(JUDGE_MARK)
+    return sm in (CHECK_MARK, TRANSCRIPT_MARK) or sm.startswith(JUDGE_MARK)
 
 
 def managed_key(sp):
@@ -358,7 +377,8 @@ def sync(project):
     # the file is left alone.
     for cfg in load_all_configs(project):
         off = cfg["_disabled"]
-        checks = [b for b in cfg.get("behaviour") or [] if is_on(b) and b.get("check")] if not off else []
+        checks = [b for b in cfg.get("behaviour") or [] if is_on(b) and b.get("check") is True] if not off else []
+        transcript_checks = [b for b in cfg.get("behaviour") or [] if is_on(b) and b.get("check") == "transcript"] if not off else []
         judges = [j for j in cfg.get("judge") or [] if is_on(j)] if not off else []
         perms = cfg.get("permissions") or {}
         asks = [r["rule"] for r in perms.get("ask") or [] if is_on(r)] if not off else []
@@ -375,6 +395,8 @@ def sync(project):
             kept = [g for g in hooks.get(event, []) if not any(ours(h) for h in g.get("hooks", []))]
             if event == "Stop" and checks:
                 kept.append({"hooks": [{"type": "prompt", "prompt": check_prompt(checks), "timeout": 60, "statusMessage": CHECK_MARK}]})
+            if event == "Stop" and transcript_checks:
+                kept.append({"hooks": [{"type": "agent", "prompt": transcript_prompt(transcript_checks), "timeout": 120, "statusMessage": TRANSCRIPT_MARK}]})
             if event == "PreToolUse":
                 for j in judges:
                     group = {"matcher": j.get("tools", "Edit|Write|Bash"),
@@ -410,7 +432,7 @@ def sync(project):
             json.dump(settings, f, indent=2)
             f.write("\n")
         sync_agents(cfg, project)
-        print(f"rules sync: {len(checks)} reply check(s), {len(judges)} judge(s), {len(asks)} ask, {len(denies)} deny -> {sp}")
+        print(f"rules sync: {len(checks)} reply check(s), {len(transcript_checks)} transcript check(s), {len(judges)} judge(s), {len(asks)} ask, {len(denies)} deny -> {sp}")
 
 
 def agent_file(cfg, project, name):
@@ -468,7 +490,7 @@ def all_entries(cfg):
     for b in cfg.get("behaviour") or []:
         mech = {"always": "SessionStart context", "turn": "UserPromptSubmit context"}[b.get("when", "always")]
         if b.get("check"):
-            mech += " + Stop prompt-hook check"
+            mech += " + Stop transcript check (agent hook)" if b.get("check") == "transcript" else " + Stop prompt-hook check"
         out.append((b.get("id"), "behaviour", mech, is_on(b), b))
     perms = cfg.get("permissions") or {}
     for r in perms.get("ask") or []:

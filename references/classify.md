@@ -27,7 +27,8 @@ Say the rung and why in one line before writing anything. Rungs from `ladder.md`
 | :-- | :-- | :-- | :-- | :-- |
 | a fact about the user Claude must hold all session ("my pronouns are they/them", "I'm a Go engineer", "call the product Acme") | `always` | `true` when a reader could spot a breach in a reply (pronouns: yes; "I'm an engineer": no) | B with check, C- without | injected at SessionStart and again after compaction; the check catches a slip |
 | how every reply is written ("TLDR", "lead with the answer", "no em dashes", "curt") | `turn` | `true` if the user wants it enforced, not just requested | B with check, C without | injected on every prompt; the Stop check sends Claude back to rewrite |
-| a discipline a reader can judge from the reply ("every fact must be checked", "never say done without evidence", "cite the file for every claim") | `always` | `true` | B | the check is the enforcement; the injection is the reminder |
+| a discipline visible in the reply ("cite the file for every claim", "never say done without showing what was checked") | `always` | `true` | B | a fast model judges the reply; the injection is the reminder |
+| a discipline visible only in what Claude did ("never state what a file does without reading it", "never say done without running the tests") | `always` | `"transcript"` | B | an agent hook reads the turn's transcript: the tool calls show what was read and run |
 | a rule about *actions* dressed as behaviour ("always run the tests before you commit", "never touch prod", "ask before pushing") | code rule: `gate`, `permissions.deny`, `permissions.ask` | | A / B | actions are held by the tool hooks, not by prose |
 
 `check: true` costs one fast-model call after every reply. Say so when you set it. Without

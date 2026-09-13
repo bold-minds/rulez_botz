@@ -294,6 +294,7 @@ cat > .claude/rules.json <<'JSON'
   ], "post": [{"id": "probe", "run": "exit 4", "timeout": 5}]}},
   "behaviour": [
     {"id": "they-them", "rule": "Use they/them for the user's pronouns.", "when": "always", "check": true},
+    {"id": "facts-read", "rule": "Never state what a file does without having read it this turn.", "when": "always", "check": "transcript"},
     {"id": "tldr", "rule": "Answer in TLDR form: lead with the answer.", "when": "turn"},
     {"id": "off-rule", "rule": "This one is off.", "when": "always", "enabled": false}
   ]
@@ -306,7 +307,7 @@ out=$(CWD="$BEH" E "$S4" | ev session-start)
 has   "session-start injects an 'always' behaviour rule" 'they/them' "$out"
 lacks "session-start skips a disabled behaviour rule" 'This one is off' "$out"
 lacks "session-start does not inject 'turn' rules" 'TLDR' "$out"
-has   "session-start counts enabled rules only (1 refuse on, 1 off; 1 post; 2 behaviour on, 1 off)" 'loaded, 4 rules' "$out"
+has   "session-start counts enabled rules only (1 refuse on, 1 off; 1 post; 3 behaviour on, 1 off)" 'loaded, 5 rules' "$out"
 out=$(CWD="$BEH" E "$S4"',"prompt":"hi"' | ev prompt-submit)
 has   "prompt-submit injects a 'turn' rule" 'TLDR' "$out"
 lacks "prompt-submit does not inject 'always' rules" 'they/them' "$out"
@@ -333,12 +334,13 @@ silent "disable-rule turns a rule off by id" "$out"
 out=$(ev disable-rule nope 2>&1); rc=$(rc)
 has   "unknown id is an error" 'no rule with id' "$out"
 grep -q 'they/them' .claude/settings.json && { pass=$((pass+1)); echo "ok   sync wrote the Stop prompt hook with the checked rule"; } || { fail=$((fail+1)); echo "FAIL no prompt hook in settings.json: $(cat .claude/settings.json 2>/dev/null | head -c 300)"; }
-python3 -c "import json;s=json.load(open('.claude/settings.json'));h=s['hooks']['Stop'][0]['hooks'][0];assert h['type']=='prompt' and '\$ARGUMENTS' in h['prompt'],h" && { pass=$((pass+1)); echo "ok   the hook is a prompt hook with \$ARGUMENTS"; } || { fail=$((fail+1)); echo "FAIL prompt hook shape"; }
+python3 -c "import json;s=json.load(open('.claude/settings.json'));hs=[h for g in s['hooks']['Stop'] for h in g['hooks']];p=[h for h in hs if h['type']=='prompt'];a=[h for h in hs if h['type']=='agent'];assert len(p)==1 and '\$ARGUMENTS' in p[0]['prompt'] and 'they/them' in p[0]['prompt'];assert len(a)==1 and 'transcript_path' in a[0]['prompt'] and 'having read it' in a[0]['prompt'] and 'they/them' not in a[0]['prompt']" && { pass=$((pass+1)); echo "ok   a prompt hook for reply checks and an agent hook for transcript checks, each with only its rules"; } || { fail=$((fail+1)); echo "FAIL Stop hook shapes: $(cat .claude/settings.json | head -c 600)"; }
 printf '{"permissions":{"deny":["Bash(rm -rf *)"]},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}' > .claude/settings.json
 out=$(ev sync)
-python3 -c "import json;s=json.load(open('.claude/settings.json'));assert s['permissions']['deny']==['Bash(rm -rf *)'];st=s['hooks']['Stop'];assert any(h.get('command')=='echo mine' for g in st for h in g['hooks']);assert sum(1 for g in st for h in g['hooks'] if h.get('statusMessage','').startswith('rules:'))==1" && { pass=$((pass+1)); echo "ok   sync keeps foreign settings and hooks, owns exactly one entry"; } || { fail=$((fail+1)); echo "FAIL sync clobbered settings: $(cat .claude/settings.json)"; }
-out=$(ev disable-rule they-them)
-python3 -c "import json;s=json.load(open('.claude/settings.json'));st=s['hooks']['Stop'];assert not any(h.get('statusMessage','').startswith('rules:') for g in st for h in g['hooks'])" && { pass=$((pass+1)); echo "ok   disabling the last checked rule removes the prompt hook"; } || { fail=$((fail+1)); echo "FAIL prompt hook remained"; }
+python3 -c "import json;s=json.load(open('.claude/settings.json'));assert s['permissions']['deny']==['Bash(rm -rf *)'];st=s['hooks']['Stop'];assert any(h.get('command')=='echo mine' for g in st for h in g['hooks']);assert sum(1 for g in st for h in g['hooks'] if h.get('statusMessage','').startswith('rules:'))==2" && { pass=$((pass+1)); echo "ok   sync keeps foreign settings and hooks, owns exactly its two entries"; } || { fail=$((fail+1)); echo "FAIL sync clobbered settings: $(cat .claude/settings.json)"; }
+out=$(ev disable-rule they-them); out=$(ev disable-rule facts-read)
+python3 -c "import json;s=json.load(open('.claude/settings.json'));st=s['hooks']['Stop'];assert not any(h.get('statusMessage','').startswith('rules:') for g in st for h in g['hooks'])" && { pass=$((pass+1)); echo "ok   disabling the last checked rules removes both hooks"; } || { fail=$((fail+1)); echo "FAIL check hooks remained"; }
+(ev enable-rule facts-read >/dev/null)
 out=$(ev toggle)
 has   "toggle with no id flips the repo config off" 'disabled on this machine' "$out"
 out=$(ev toggle)

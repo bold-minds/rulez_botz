@@ -16,7 +16,7 @@ CLAUDE.md is still an F.
 | **A** | cannot happen: refused before it runs, or the tool is not there | `refuse` (edit, path, command); a human decides (`permissions.ask`); `disallowedTools` on a subagent |
 | **A-** | a model judges it before it runs; can misjudge | `judge` (prompt hook on PreToolUse) |
 | **B+** | can happen, but is caught automatically after every edit | `post` check; LSP diagnostics |
-| **B** | can happen, but is caught and sent back | behaviour `check: true` after every reply; `gate` before "done"; `watch` reported at the next Stop |
+| **B** | can happen, but is caught and sent back | behaviour `check: true` (reply) or `check: "transcript"` (what Claude did); `gate` before "done"; `watch` reported at the next Stop |
 | **C** | reminded before every reply; nothing checks | behaviour `when: turn` |
 | **C-** | reminded once per session; nothing checks | behaviour `when: always` |
 | **D** | read when Claude opens the relevant file; nothing checks; can forget | `.claude/rules/<lang>.md` with `paths:` |
@@ -54,7 +54,9 @@ forgetting is not what stops it from rising.
 | B+ (post) | check after each edit |
 | B+ (LSP) | type-check after each edit |
 | B (reply) | check every reply |
+| B (transcript) | check every turn's transcript |
 | B (gate) | block "done" until it passes |
+| B, only if reworded | reword, then check every reply |
 | B (watch) | check the file however it changes |
 | C / C- | remind every reply / remind every session |
 | — (nothing can check it) | delete it |
@@ -92,10 +94,23 @@ Rule in the user's own words, shortened, no section numbers. Same situation, sam
 every row. Close with one line: N rules can improve, M are at their best, K to delete. No
 commands: the user moves a rule with `/rules:add-rule` and knows it.
 
-"Nothing can check it" is a claim; make it honestly. Before writing `delete it`, ask: could a
-fast model judge a reply against this rule and be right most of the time? If yes, it is a
-reply check (B), not a deletion. "Never fill gaps with plausible detail" fails that test: the
-judge cannot tell a checked fact from a plausible one. "No preamble" passes it.
+"Nothing can check it" is a claim; make it honestly, in this order, before writing `delete it`:
+
+1. Is the breach visible in the reply? Then a fast model judges the reply: `check every reply` (B).
+   "No preamble", "lead with the answer".
+2. Is the breach visible in what Claude did this turn (files read, commands run, edits made)?
+   Then an agent reads the transcript: `check every turn's transcript` (B). "Never state what
+   a file does without reading it", "never say done without running the tests".
+3. Would a small rewording make it 1 or 2? Then `reword, then check every reply`, and show the
+   rewording. "Don't hedge on what you verified" → "no probably / should-be unless the
+   sentence names what it depends on".
+4. None of those: `delete it`. "Never fill gaps with plausible detail": neither the reply nor
+   the transcript shows whether a detail was plausible or known. "Narrate long runs": the
+   breach is mid-turn silence, and no check runs mid-turn.
+
+And before any of it: is the rule already held by an existing hook or deny rule in
+`settings.json`? Then its Grade is that mechanism's, not F, and its Solution is `none` or the
+one step up.
 
 ## The one-row result of add-rule
 

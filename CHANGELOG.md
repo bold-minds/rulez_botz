@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.1 — 2026-09-12
+
+From the first real `/rules:audit-rules` run, on a production Go repo:
+
+- The audit graded rules F that an existing PreToolUse hook in `~/.claude/settings.json`
+  already refused. The skill now reads every settings file's hooks and permissions, opens the
+  scripts they name, and grades a rule by the strongest thing that holds it today.
+- `check: "transcript"`: an agent hook on Stop that reads the turn's transcript, so rules about
+  what Claude did ("never state what a file does without reading it") are checkable (B), not
+  deleted. `sync` writes it beside the reply check; each carries only its own rules.
+- The audit may say `reword, then check every reply` and show the rewording, for rules that
+  are checkable once phrased for the page.
+- Problem reads `nothing can check it` for a rule that cannot rise, whatever its grade.
+- The deletion test is now four ordered questions (reply, transcript, reword, delete).
+
+
 ## 0.5.0 — 2026-09-12
 
 - Five more mechanisms, each an entry in `rules.json` and a row in the audit:

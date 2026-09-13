@@ -62,7 +62,10 @@ the session scratchpad or another checkout is never governed.
 injected on every UserPromptSubmit. `check: true`: also judged after every reply by a prompt
 hook on Stop that `rules.py sync` writes into that scope's `settings.json` (owned by its
 `statusMessage`, everything else in the file left alone); a breach returns Claude to fix the
-reply, one fast-model call per Stop. Behaviour rules from **both** scopes apply when both
+reply, one fast-model call per Stop. `check: "transcript"`: judged by an agent hook on Stop
+instead, which reads `transcript_path` and so sees what Claude read, ran and wrote this turn,
+not only what it said; for rules about actions ("never state what a file does without reading
+it"). Costs a subagent run per Stop. Behaviour rules from **both** scopes apply when both
 configs exist; code rules take the project config only.
 
 ## permissions, judge, watch, agents, lsp

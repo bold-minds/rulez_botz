@@ -32,13 +32,20 @@ phrases, never a rung number, hook name, or field name.
 
 1. `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/rules.py" list` and `selftest` (project config when
    present, else user). Keep their output for yourself; do not paste it.
-2. Read `~/.claude/CLAUDE.md`, the project's `CLAUDE.md` and `.claude/rules/*.md`, and the
-   configs from step 1. Every "always" / "never" / "must" sentence is a rule.
+2. Read **everything that already enforces**, before any prose: `~/.claude/settings.json`
+   and the project's `.claude/settings.json` and `settings.local.json`, their `hooks` (open
+   every script they name and read what it refuses or checks) and their `permissions.deny` /
+   `ask`. A rule a PreToolUse command hook already refuses is an A today, not an F, whatever
+   CLAUDE.md says beside it. Then read `~/.claude/CLAUDE.md`, the project's `CLAUDE.md`,
+   `.claude/rules/*.md`, and the configs from step 1. Every "always" / "never" / "must"
+   sentence is a rule; grade it by the strongest thing that holds it today.
 3. Print **one table**, one row per rule, in the user's own shortened words:
    **Rule | Grade | Problem | Solution | Change | Improvement**. Grade and Improvement are a
    letter, A to F, from plain-words.md. Problem, Solution and Change are the fixed phrases
    from plain-words.md: same situation, same words, every row. Decide the Improvement with
    `${CLAUDE_PLUGIN_ROOT}/references/classify.md`. No commands in the table. Move nothing.
+   A rule that is checkable only when reworded gets Solution `reword, then <solution>`; list
+   each rewording under the table, one line: old → new.
 4. Close with one line: N rules can improve, M are at their best, K to delete. Nothing else.
 
 ## The first run (`-repo`, no `.claude/rules.json` yet)
