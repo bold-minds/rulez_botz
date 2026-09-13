@@ -5,15 +5,20 @@ numbers, hook names, field names, or commands in a cell.
 
 ## Grades
 
-| Grade | Means | Mechanisms |
-| :-- | :-- | :-- |
-| **A** | blocked before it happens | `refuse` (edit, path, command); `permissions.deny` |
-| **B** | checked after, sent back if wrong | behaviour `check: true`; `post` check after an edit; `gate` before "done" |
-| **C** | reminded at the right moment | behaviour `when: turn` (every reply) or `when: always` (every session) |
-| **D** | read when relevant, can be forgotten | `.claude/rules/<lang>.md` with `paths:` |
-| **F** | read once at start, can be forgotten | a sentence in CLAUDE.md or a memory file |
+A grade is how reliably the rule holds. **Grade** is that for where the rule lives now;
+**Improvement** is the same scale for where it would live after the Change. The grade comes
+from the mechanism, never from how well the sentence is written: a perfect sentence in
+CLAUDE.md is still an F.
 
-A rule that nothing can check stays where it is; its Improvement is its current grade.
+| Grade | How reliably it holds | Mechanisms |
+| :-- | :-- | :-- |
+| **A** | cannot happen: refused before it runs | `refuse` (edit, path, command); `permissions.deny` |
+| **B** | can happen, but is caught and sent back every time | behaviour `check: true`; `post` check after an edit; `gate` before "done" |
+| **C** | Claude is reminded at the right moment; nothing checks | behaviour `when: turn` (every reply) or `when: always` (every session) |
+| **D** | Claude reads it when it opens the relevant file; nothing checks; can forget | `.claude/rules/<lang>.md` with `paths:` |
+| **F** | Claude reads it once at session start; can forget | a sentence in CLAUDE.md or a memory file |
+
+A rule that nothing can check stays where it is; its Improvement equals its Grade.
 
 ## Phrases
 
