@@ -43,6 +43,20 @@ is still rung 11 (injected context), above CLAUDE.md, below a hook.
   A behaviour rule can live here too when it is about this repo ("call it the engine, not
   the renderer").
 
+## Wording a rule for a judge
+
+A checked rule is read cold by a small model with no idea who "I" is. Write it as a
+statement about Claude and the user, never in the user's first person: "The user's pronouns
+are they/them", not "My pronouns are they/them"; "Answer inside the user's frame", not
+"inside my frame". The first-person form was judged, once, as an instruction for Claude to
+stop saying "I".
+
+## Transcript checks are unproven
+
+`check: "transcript"` has misfired on every live run so far (the judge did not find the
+turn's tool calls and blocked a correct reply). Write the entry with `"enabled": false`, say
+so, and leave turning it on to the user. A reply check (`check: true`) has held up.
+
 ## Ids
 
 Every entry gets an `id`: a short slug from the rule's words (`they-them`, `no-panic`,

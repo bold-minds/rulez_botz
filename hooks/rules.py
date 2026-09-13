@@ -320,18 +320,20 @@ def transcript_prompt(rules, reply_only=0):
     split = (f"Rules 1-{reply_only} are judged on the reply alone; the rest on what Claude did. "
              if 0 < reply_only < len(rules) else "")
     return (
-        "Rules for the turn just finished:\n"
+        "Rules the user set for Claude (in them, 'I' and 'my' mean the user; Claude speaking as "
+        "'I' about itself is fine):\n"
         f"{lines}\n\n"
         f"Input: $ARGUMENTS ; last_assistant_message is the reply. {split}"
         "For the rest, read transcript_path. This turn is everything after the last human "
         "message (a `user` entry whose content is plain text and does not begin with a hook or "
         "system label); a slash command expands into a long user entry and counts as the human "
         "message. Tool calls in this turn show what Claude read, ran, and wrote.\n\n"
-        "ok:false only when you have located both the claim and the absence of what the rule "
-        "requires, or the reply clearly breaks a reply rule. If you cannot find the turn's tool "
-        "calls, or the evidence either way, ok:true. ok:true for a correction, a question to the "
-        "user, or a rule that does not apply. Reason: the rule number and the one change to "
-        "make, one sentence each, at most three rules."
+        "ok:false only when you can quote, from the transcript, the claim and can name the tool "
+        "call that should precede it and does not. If the turn has no tool_use entries at all, "
+        "the file is incomplete: ok:true. If you cannot find the turn or the evidence either "
+        "way: ok:true. ok:true for a correction, a question to the user, or a rule that does "
+        "not apply. Reason: the rule number, the quoted claim, the missing call, one sentence "
+        "each, at most three rules."
     )
 
 
@@ -339,7 +341,8 @@ def check_prompt(rules):
     # Kept short: Claude Code echoes the prompt in the transcript before the reason.
     lines = "\n".join(f"{i + 1}. {b['rule']}" for i, b in enumerate(rules))
     return (
-        "Rules for the reply:\n"
+        "Rules the user set for Claude's replies (in them, 'I' and 'my' mean the user; Claude "
+        "speaking as 'I' about itself is fine):\n"
         f"{lines}\n\n"
         "Input: $ARGUMENTS ; last_assistant_message is the reply. ok:false only if the reply "
         "clearly breaks a rule; ok:true for a correction, a question to the user, or a rule that "
