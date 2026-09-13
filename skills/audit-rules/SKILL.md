@@ -27,17 +27,20 @@ allowed-tools:
 
 ## The audit (default, and `-repo` when a config exists)
 
-1. `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/rules.py" list`, output verbatim. No config at
-   either scope: say so; without `-repo` point to `/rules:add-rule`, with it fall through to
-   the first run below.
-2. `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/rules.py" selftest`, output verbatim (project config
-   when present, else user).
-3. Read `~/.claude/CLAUDE.md`, the project's `CLAUDE.md` and `.claude/rules/*.md`. Every
-   "always" / "never" / "must" sentence not in a `rules.json` is a rule held only by prose.
-   List each with the rung it could move to (`${CLAUDE_PLUGIN_ROOT}/references/classify.md`)
-   and the command that would move it (`/rules:add-rule "..."` or
-   `/rules:add-rule -repo "..."`). Move nothing.
-4. One line: how many rules the harness holds, how many are prose.
+Read `${CLAUDE_PLUGIN_ROOT}/references/plain-words.md` first: every table cell uses its
+phrases, never a rung number, hook name, or field name.
+
+1. `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/rules.py" list` and `selftest` (project config when
+   present, else user). Keep their output for yourself; do not paste it.
+2. Read `~/.claude/CLAUDE.md`, the project's `CLAUDE.md` and `.claude/rules/*.md`, and the
+   configs from step 1. Every "always" / "never" / "must" sentence is a rule.
+3. Print **one table, three columns**, one row per rule, in the user's own shortened words:
+   **Rule** | **Now** (where it lives and how strongly it holds, per plain-words.md) |
+   **Better** (the strongest place that can hold it, in the same words, then the exact
+   `/rules:add-rule [-repo] "..."` that moves it; or "already there"; or "prose only; nothing
+   can check it. Leave it."). Decide the place with
+   `${CLAUDE_PLUGIN_ROOT}/references/classify.md`. Move nothing.
+4. Close with one line: N could move up, M already held, K prose for good. Nothing else.
 
 ## The first run (`-repo`, no `.claude/rules.json` yet)
 
@@ -140,16 +143,17 @@ breaking the tree.
 
 ## 6. Coverage table
 
-One row per rule, numbered, none missing:
+One row per rule, none missing, in the words of
+`${CLAUDE_PLUGIN_ROOT}/references/plain-words.md`:
 
-| # | Rule | Mechanism | Rung | Proven by |
-| :-- | :-- | :-- | :-- | :-- |
-| 1 | No `//` or `/*` comments in Go (regex, not a parser) | `languages.go.refuse` | PreToolUse deny | selftest + live probe |
-| 2 | gofmt clean | `languages.go.post` | PostToolUse block | selftest (binary), first edit |
-| 3 | Gate green before done | `gate` | Stop block / TaskCompleted exit 2 | selftest (command exists) |
-| 4 | Table names are snake_case | `rules/go.md` | prose (paths-scoped) | none: not mechanical |
+| Rule | Now held by | Proof |
+| :-- | :-- | :-- |
+| no `//` or `/*` comments in Go | blocked before it happens (strongest) | self-test passed; tried it live, refused |
+| gofmt clean | checked after every edit to a Go file (strong) | self-test found gofmt; first edit will show it |
+| gate green before done | "done" is blocked until it passes (strong) | self-test found scripts/gate.sh |
+| table names are snake_case | prose only; Claude reads it, can forget it (weak) | none |
 
-Rows on the prose rung say so. Nothing is approved on a summary; the table is the summary.
+Nothing is approved on a summary; the table is the summary.
 
 ## Rules of the room
 
