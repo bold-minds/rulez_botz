@@ -37,26 +37,30 @@ A rule that nothing can check stays where it is; its Improvement is its current 
 | C | remind every reply / remind every session |
 | same as now | none possible |
 
-**Change** (what the user will notice):
+**Change** (the move: where the rule lives now → where it would live). Places are named by
+file: `CLAUDE.md`, `memory`, `rules/<lang>.md`, `rules.json`, `settings.json`.
 
 | Solution | Change |
 | :-- | :-- |
-| block it before it runs | refused, with the reason |
-| check every reply | one fast check per reply |
-| check after each edit | one check per edit |
-| block "done" until it passes | gate runs before "done" |
-| remind every reply / session | a few lines of context |
-| none possible | none |
+| block it before it runs (a command or path) | `CLAUDE.md → rules.json + settings.json` |
+| block it before it runs (text in a file) | `CLAUDE.md → rules.json` |
+| check every reply | `CLAUDE.md → rules.json` |
+| check after each edit | `CLAUDE.md → rules.json` |
+| block "done" until it passes | `CLAUDE.md → rules.json` |
+| remind every reply / session | `CLAUDE.md → rules.json` |
+| none possible | `none` |
+
+Replace `CLAUDE.md` with wherever the rule actually is (`memory`, `rules/go.md`).
 
 ## The audit table
 
 | Rule | Grade | Problem | Solution | Change | Improvement |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| never run `sed -i` | F | can be forgotten | block it before it runs | refused, with the reason | A |
-| my pronouns are they/them | F | can be forgotten | check every reply | one fast check per reply | B |
-| lead with the answer | F | can be forgotten | check every reply | one fast check per reply | B |
+| never run `sed -i` | F | can be forgotten | block it before it runs | CLAUDE.md → rules.json + settings.json | A |
+| my pronouns are they/them | F | can be forgotten | check every reply | CLAUDE.md → rules.json | B |
+| lead with the answer | F | can be forgotten | check every reply | CLAUDE.md → rules.json | B |
 | don't fill gaps with plausible detail | F | can be forgotten | none possible | none | F |
-| gofmt clean (already in rules.json) | B | caught after the fact | none possible | none | B |
+| gofmt clean | B | caught after the fact | none possible | none | B |
 
 Rule in the user's own words, shortened, no section numbers. Same situation, same words,
 every row. Close with one line: N rules can improve, M cannot. No commands: the user moves a
