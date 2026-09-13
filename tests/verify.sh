@@ -391,6 +391,18 @@ has   "turn-summary ends with the final reply" 'FINAL REPLY:
 main.go defines main().' "$out"
 has   "turn-summary counts" 'TOOL CALLS THIS TURN (2)' "$out"
 
+echo "# checks off / on (quiet mode)"
+cd "$BEH"
+out=$(ev checks off)
+has   "checks off parks every check (they-them and facts-read)" 'checks off: 2 rule(s)' "$out"
+python3 -c "import json;s=json.load(open('.claude/settings.json'));assert not any((h.get('statusMessage') or '').startswith('rules:') for g in s.get('hooks',{}).get('Stop',[]) for h in g['hooks'])" && { pass=$((pass+1)); echo "ok   checks off: no rules Stop hook remains"; } || { fail=$((fail+1)); echo "FAIL Stop hook remained after checks off"; }
+out=$(CWD="$BEH" E "$S4" | ev session-start)
+has   "checks off: rules are still delivered" 'Never state what a file' "$out"
+out=$(ev checks on)
+has   "checks on restores them" 'checks on: 2 rule(s)' "$out"
+python3 -c "import json;d=json.load(open('.claude/rules.json'));b={x['id']:x for x in d['behaviour']};assert b['they-them']['check'] is True and b['facts-read']['check']=='transcript' and 'checkWas' not in b['they-them']" && { pass=$((pass+1)); echo "ok   checks on restores each rule's original check kind"; } || { fail=$((fail+1)); echo "FAIL restore: $(cat .claude/rules.json | head -c 400)"; }
+cd "$REPO"
+
 echo "# ask / deny / judge / watch / agents / lsp"
 FIVE="$TMP/five"; mkdir -p "$FIVE/.claude/agents" && cd "$FIVE" && git init -q
 cat > .claude/rules.json <<'JSON'

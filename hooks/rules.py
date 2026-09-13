@@ -17,6 +17,7 @@ Events (first argument):
   toggle [on|off]                                 -> flip the project config on this machine (enable = trust + clear disable)
   enable-rule <id> / disable-rule <id>            -> the same with the state in the name
   sync       (no stdin)                           -> regenerate the Stop prompt hook that judges replies against `check` rules
+  checks off|on                                   -> quiet mode: keep every rule delivered, stop (or resume) judging replies
 
 Trust: a project config's `post` and `gate` commands run on this machine. They run only
 after `rules.py enable` has recorded the file's hash in <config home>/rules-trusted.json;
@@ -638,6 +639,26 @@ def toggle_rule(project, rid, on=None):
     sys.exit(1)
 
 
+def checks(project, on):
+    # Quiet mode. `checks off` keeps every behaviour rule delivered (session
+    # start, every prompt) but stops judging replies: each rule's `check` is
+    # parked in `checkWas`. `checks on` restores it. Grades drop to C/C- while off.
+    for cfg in load_all_configs(project):
+        changed = 0
+        for b in cfg.get("behaviour") or []:
+            if not on and b.get("check"):
+                b["checkWas"] = b["check"]
+                b["check"] = False
+                changed += 1
+            elif on and b.get("checkWas"):
+                b["check"] = b.pop("checkWas")
+                changed += 1
+        if changed:
+            save_config(cfg)
+        print(f"rules checks {'on' if on else 'off'}: {changed} rule(s) in {cfg['_path']}")
+    sync(project)
+
+
 def toggle_config(cfg, on=None):
     # The whole project config on this machine: enable (trust + clear disable) or disable.
     if not cfg:
@@ -1241,7 +1262,7 @@ def main():
     if event == "turn-summary" and len(sys.argv) > 2:
         print(turn_summary(sys.argv[2]))
         return
-    if event in ("selftest", "enable", "disable", "trust", "list", "sync", "enable-rule", "disable-rule", "toggle-rule", "toggle"):
+    if event in ("selftest", "enable", "disable", "trust", "list", "sync", "checks", "enable-rule", "disable-rule", "toggle-rule", "toggle"):
         project = project_dir({})
         cfg = load_config(project)
         if event in ("enable", "trust"):
@@ -1254,6 +1275,9 @@ def main():
             return
         if event == "list":
             list_rules(project)
+            return
+        if event == "checks":
+            checks(project, (sys.argv[2] if len(sys.argv) > 2 else "on").lower() in ("on", "true", "1"))
             return
         if event == "sync":
             sync(project)
