@@ -356,6 +356,37 @@ has   "user-scope behaviour rules apply alongside a project config" 'user-level 
 rm "$HOME/.claude/rules.json"
 cd "$REPO"
 
+echo "# turn-summary"
+TR="$TMP/transcript.jsonl"
+python3 - "$TR" <<'PY'
+import json,sys
+rows=[
+ {"type":"user","message":{"content":"first question"}},
+ {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/old/a.go"}}]}},
+ {"type":"user","message":{"content":[{"type":"tool_result","content":"..."}]}},
+ {"type":"assistant","message":{"content":[{"type":"text","text":"old reply"}]}},
+ {"type":"user","message":{"content":"Stop hook feedback:\nsomething"}},
+ {"type":"assistant","message":{"content":[{"type":"text","text":"old reply, rewritten"}]}},
+ {"type":"user","message":{"content":"<command-name>/x</command-name> expanded skill text that is the human turn"}},
+ {"type":"user","message":{"content":"second question: what does main.go do"}},
+ {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"grep -n main main.go"}}]}},
+ {"type":"user","message":{"content":[{"type":"tool_result","content":"3:func main"}]}},
+ {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"/p/notes.md","content":"x"}}]}},
+ {"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}},
+ {"type":"assistant","message":{"content":[{"type":"text","text":"main.go defines main()."}]}},
+]
+with open(sys.argv[1],'w') as f:
+    for r in rows: f.write(json.dumps(r)+"\n")
+PY
+out=$(python3 "$PY" turn-summary "$TR")
+has   "turn-summary starts at the last human message" 'HUMAN MESSAGE (start of turn): second question' "$out"
+has   "turn-summary lists the turn's tool calls in order" '1. Bash: grep -n main main.go' "$out"
+has   "turn-summary lists the Write with its path" '2. Write: /p/notes.md' "$out"
+lacks "turn-summary excludes the previous turn's calls" '/old/a.go' "$out"
+has   "turn-summary ends with the final reply" 'FINAL REPLY:
+main.go defines main().' "$out"
+has   "turn-summary counts" 'TOOL CALLS THIS TURN (2)' "$out"
+
 echo "# ask / deny / judge / watch / agents / lsp"
 FIVE="$TMP/five"; mkdir -p "$FIVE/.claude/agents" && cd "$FIVE" && git init -q
 cat > .claude/rules.json <<'JSON'

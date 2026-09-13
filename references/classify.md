@@ -51,11 +51,14 @@ are they/them", not "My pronouns are they/them"; "Answer inside the user's frame
 "inside my frame". The first-person form was judged, once, as an instruction for Claude to
 stop saying "I".
 
-## Transcript checks are unproven
+## How a transcript check reads the turn
 
-`check: "transcript"` has misfired on every live run so far (the judge did not find the
-turn's tool calls and blocked a correct reply). Write the entry with `"enabled": false`, say
-so, and leave turning it on to the user. A reply check (`check: true`) has held up.
+The judge never parses the transcript itself. It runs `rules.py turn-summary <path>`, which
+prints the human message that started the turn, every tool call since (name and target, in
+order), and the final reply; the judge reads that page. Proven on a synthetic breach (a claim
+about a file with no Read: `ok:false`, quoting the claim and naming the missing call) and a
+clean turn (Read then claim: `ok:true`). Before this, the judge read the raw JSONL and missed
+the calls three times out of three.
 
 ## Ids
 

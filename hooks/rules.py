@@ -301,6 +301,62 @@ def watch_failures(ev, project):
     return read_state(watch_state_file(ev, project))
 
 
+def is_human_message(m):
+    # A `user` entry typed by the user (or a slash command expansion), not a
+    # tool result and not hook feedback.
+    if m.get("type") != "user":
+        return False
+    c = (m.get("message") or {}).get("content")
+    if isinstance(c, list):
+        if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+            return False
+        c = " ".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+    if not isinstance(c, str):
+        return False
+    s = c.strip()
+    return bool(s) and not s.startswith(("Stop hook", "<", "[Request interrupted"))
+
+
+def turn_summary(path, max_calls=80):
+    # The turn just finished, compactly: every tool call since the last human
+    # message (name + the one input that identifies it) and the final reply.
+    # Deterministic, so the judge reads a page, not the transcript.
+    entries = []
+    with open(path, errors="replace") as f:
+        for line in f:
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                continue
+    start = 0
+    for i, m in enumerate(entries):
+        if is_human_message(m):
+            start = i
+    calls, reply, human = [], "", ""
+    c = (entries[start].get("message") or {}).get("content") if entries else ""
+    human = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict) and x.get("type") == "text")
+    for m in entries[start:]:
+        if m.get("type") != "assistant":
+            continue
+        for x in (m.get("message") or {}).get("content") or []:
+            if not isinstance(x, dict):
+                continue
+            if x.get("type") == "tool_use":
+                inp = x.get("input") or {}
+                key = inp.get("file_path") or inp.get("command") or inp.get("pattern") or inp.get("skill") or inp.get("url") or inp.get("prompt") or ""
+                calls.append(f"{x.get('name')}: {str(key)[:160]}")
+            elif x.get("type") == "text" and x.get("text", "").strip():
+                reply = x["text"]
+    lines = [f"HUMAN MESSAGE (start of turn): {human.strip()[:400]}", "", f"TOOL CALLS THIS TURN ({len(calls)}):"]
+    lines += [f"  {i + 1}. {c}" for i, c in enumerate(calls[:max_calls])]
+    if len(calls) > max_calls:
+        lines.append(f"  ... {len(calls) - max_calls} more")
+    if not calls:
+        lines.append("  (none)")
+    lines += ["", "FINAL REPLY:", reply.strip()[:6000]]
+    return "\n".join(lines)
+
+
 def prompt_submit(project):
     ctx = rules_context(behaviour_rules(project, when="turn"), "Rules for this reply (rules.json):")
     if ctx:
@@ -324,16 +380,17 @@ def transcript_prompt(rules, reply_only=0):
         "'I' about itself is fine):\n"
         f"{lines}\n\n"
         f"Input: $ARGUMENTS ; last_assistant_message is the reply. {split}"
-        "For the rest, read transcript_path. This turn is everything after the last human "
-        "message (a `user` entry whose content is plain text and does not begin with a hook or "
-        "system label); a slash command expands into a long user entry and counts as the human "
-        "message. Tool calls in this turn show what Claude read, ran, and wrote.\n\n"
-        "ok:false only when you can quote, from the transcript, the claim and can name the tool "
-        "call that should precede it and does not. If the turn has no tool_use entries at all, "
-        "the file is incomplete: ok:true. If you cannot find the turn or the evidence either "
-        "way: ok:true. ok:true for a correction, a question to the user, or a rule that does "
-        "not apply. Reason: the rule number, the quoted claim, the missing call, one sentence "
-        "each, at most three rules."
+        "For the rest, do not read transcript_path yourself. Run exactly this, with the "
+        "transcript_path value from the input:\n"
+        f"  python3 {os.path.abspath(__file__)} turn-summary <transcript_path>\n"
+        "It prints the human message that started the turn, every tool call Claude made this "
+        "turn (name and target, in order), and the final reply. Judge from that page only.\n\n"
+        "ok:false only when you can quote a claim from the reply and name the tool call that "
+        "should precede it and is absent from the list. If the list says (none) and the reply "
+        "makes claims about files or commands, that is a breach, unless the reply says it is "
+        "answering from the conversation. ok:true for a correction, a question to the user, or "
+        "a rule that does not apply. Reason: the rule number, the quoted claim, the missing "
+        "call, one sentence each, at most three rules."
     )
 
 
@@ -1156,6 +1213,9 @@ def main():
         sys.stderr.write(__doc__)
         sys.exit(64)
     event = sys.argv[1]
+    if event == "turn-summary" and len(sys.argv) > 2:
+        print(turn_summary(sys.argv[2]))
+        return
     if event in ("selftest", "enable", "disable", "trust", "list", "sync", "enable-rule", "disable-rule", "toggle-rule", "toggle"):
         project = project_dir({})
         cfg = load_config(project)
@@ -1197,6 +1257,9 @@ def main():
     cfg = load_config(project)
     if event == "session-start":
         session_start(cfg, project)
+        return
+    if event == "turn-summary":
+        print(turn_summary(sys.argv[2] if len(sys.argv) > 2 else ev.get("transcript_path", "")))
         return
     if event == "prompt-submit":
         prompt_submit(project)
