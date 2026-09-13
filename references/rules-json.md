@@ -68,8 +68,8 @@ configs exist; code rules take the project config only.
 ## ids and enabled
 
 Every entry (`refuse`, `post`, `bash.refuse`, `paths.refuse`, `gate`, `behaviour`) may carry
-`"id"` and `"enabled"` (default true). `rules.py list` shows them; `enable-rule <id>` /
-`disable-rule <id>` flip the flag, rewrite the file, keep its trust, and re-sync. Disabled
+`"id"` and `"enabled"` (default true). `rules.py list` shows them; `toggle-rule <id> [on|off]`
+flips or sets the flag, rewrites the file, keeps its trust, and re-syncs. Disabled
 entries are invisible to every hook and to `selftest`.
 
 ## gate (rung 3)

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 — 2026-09-12
+
+- Three commands instead of eight: `/rules:add-rule [-repo] "<rule>"`,
+  `/rules:audit-rules [-repo]` (the first run when `-repo` and no config yet),
+  `/rules:toggle-rule [-repo] [<id or words>] [on|off]`. `-repo` selects this repo's config;
+  without it, yours. `toggle-rule` always prints the new state; with `-repo` and no id it
+  turns the repo's whole config off or on for this machine.
+- `rules.py toggle-rule <id> [on|off]` and `rules.py toggle [on|off]` added; `enable-rule` /
+  `disable-rule` / `enable` / `disable` kept as the same with the state in the name.
+- Tests: 108 assertions.
+
+
 ## 0.3.0 — 2026-09-12
 
 - Every rule, not only code. `behaviour` entries: `when: always` (injected at SessionStart

@@ -317,8 +317,12 @@ has   "an enabled refuse rule beside it still fires" 'no comments' "$out"
 out=$(ev list)
 has   "list shows the disabled rule as off" 'off  no-panic' "$out"
 has   "list shows the behaviour mechanism" 'SessionStart context + Stop prompt-hook check' "$out"
+out=$(ev toggle-rule no-panic)
+has   "toggle-rule flips an off rule on and says so" 'no-panic is now ON' "$out"
+out=$(ev toggle-rule no-panic off)
+has   "toggle-rule off forces off" 'no-panic is now OFF' "$out"
 out=$(ev enable-rule no-panic)
-has   "enable-rule reports" 'no-panic enabled' "$out"
+has   "enable-rule reports" 'no-panic is now ON' "$out"
 out=$(CWD="$BEH" E '"tool_name":"Edit","tool_input":{"file_path":"x.go","old_string":"a","new_string":"panic(err)"}' | ev pre-edit)
 has   "enabled rule fires" 'no panic' "$out"
 out=$(CWD="$BEH" E '"tool_name":"Edit","tool_input":{"file_path":"x.go"},"tool_response":{}' | ev post-edit)
@@ -335,6 +339,12 @@ out=$(ev sync)
 python3 -c "import json;s=json.load(open('.claude/settings.json'));assert s['permissions']['deny']==['Bash(rm -rf *)'];st=s['hooks']['Stop'];assert any(h.get('command')=='echo mine' for g in st for h in g['hooks']);assert sum(1 for g in st for h in g['hooks'] if h.get('statusMessage','').startswith('rules:'))==1" && { pass=$((pass+1)); echo "ok   sync keeps foreign settings and hooks, owns exactly one entry"; } || { fail=$((fail+1)); echo "FAIL sync clobbered settings: $(cat .claude/settings.json)"; }
 out=$(ev disable-rule they-them)
 python3 -c "import json;s=json.load(open('.claude/settings.json'));st=s['hooks']['Stop'];assert not any(h.get('statusMessage','').startswith('rules:') for g in st for h in g['hooks'])" && { pass=$((pass+1)); echo "ok   disabling the last checked rule removes the prompt hook"; } || { fail=$((fail+1)); echo "FAIL prompt hook remained"; }
+out=$(ev toggle)
+has   "toggle with no id flips the repo config off" 'disabled on this machine' "$out"
+out=$(ev toggle)
+has   "toggle again flips it on" 'enabled' "$out"
+out=$(ev toggle off); out=$(ev toggle on)
+has   "toggle on forces on" 'enabled' "$out"
 printf '{"behaviour":[{"id":"user-fact","rule":"A user-level fact that holds in every repo.","when":"always"}]}' > "$HOME/.claude/rules.json"
 out=$(CWD="$BEH" E "$S4" | ev session-start)
 has   "user-scope behaviour rules apply alongside a project config" 'user-level fact' "$out"

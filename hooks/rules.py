@@ -13,7 +13,9 @@ Events (first argument):
   enable     (no stdin)                           -> trust the project config's hash, clear a disable, sync
   disable    (no stdin)                           -> every hook is a no-op for this config until enable
   list       (no stdin)                           -> every rule at both scopes: id, kind, mechanism, on/off
-  enable-rule <id> / disable-rule <id>            -> toggle one rule by id (project config first, then user)
+  toggle-rule <id> [on|off]                       -> flip one rule by id (or set it); prints the new state
+  toggle [on|off]                                 -> flip the project config on this machine (enable = trust + clear disable)
+  enable-rule <id> / disable-rule <id>            -> the same with the state in the name
   sync       (no stdin)                           -> regenerate the Stop prompt hook that judges replies against `check` rules
 
 Trust: a project config's `post` and `gate` commands run on this machine. They run only
@@ -337,17 +339,31 @@ def list_rules(project):
             print(f"  {'on ' if on else 'off'}  {(rid or '-').ljust(24)}  {kind.ljust(10)}  {mech.ljust(44)}  {describe(entry)[:70]}")
 
 
-def toggle_rule(project, rid, on):
+def toggle_rule(project, rid, on=None):
+    # on=None flips the current state. Always prints the resulting state.
     for cfg in load_all_configs(project):
-        for entry_id, _, _, _, entry in all_entries(cfg):
+        for entry_id, _, _, was_on, entry in all_entries(cfg):
             if entry_id == rid and isinstance(entry, dict):
-                entry["enabled"] = on
+                new = (not was_on) if on is None else on
+                entry["enabled"] = new
                 save_config(cfg)
-                print(f"rules: {rid} {'enabled' if on else 'disabled'} in {cfg['_path']}")
+                print(f"rules: {rid} is now {'ON' if new else 'OFF'} in {cfg['_path']}")
                 sync(project)
                 return
     print(f"rules: no rule with id {rid!r}; run `rules.py list`")
     sys.exit(1)
+
+
+def toggle_config(cfg, on=None):
+    # The whole project config on this machine: enable (trust + clear disable) or disable.
+    if not cfg:
+        print("rules: no config found")
+        sys.exit(1)
+    new = (cfg["_disabled"] or not cfg["_trusted"]) if on is None else on
+    if new:
+        enable(cfg)
+    else:
+        disable(cfg)
 
 
 def enable(cfg):
@@ -840,7 +856,7 @@ def main():
         sys.stderr.write(__doc__)
         sys.exit(64)
     event = sys.argv[1]
-    if event in ("selftest", "enable", "disable", "trust", "list", "sync", "enable-rule", "disable-rule"):
+    if event in ("selftest", "enable", "disable", "trust", "list", "sync", "enable-rule", "disable-rule", "toggle-rule", "toggle"):
         project = project_dir({})
         cfg = load_config(project)
         if event in ("enable", "trust"):
@@ -857,11 +873,19 @@ def main():
         if event == "sync":
             sync(project)
             return
-        if event in ("enable-rule", "disable-rule"):
+        if event in ("enable-rule", "disable-rule", "toggle-rule"):
             if len(sys.argv) < 3:
-                sys.stderr.write(f"usage: rules.py {event} <id>\n")
+                sys.stderr.write(f"usage: rules.py {event} <id> [on|off]\n")
                 sys.exit(64)
-            toggle_rule(project, sys.argv[2], event == "enable-rule")
+            want = {"enable-rule": True, "disable-rule": False}.get(event)
+            if len(sys.argv) > 3:
+                want = sys.argv[3].lower() in ("on", "true", "1")
+            toggle_rule(project, sys.argv[2], want)
+            return
+        if event == "toggle":
+            want = None if len(sys.argv) < 3 else sys.argv[2].lower() in ("on", "true", "1")
+            toggle_config(cfg, want)
+            sync(project)
             return
         if not cfg:
             print(f"rules selftest: no .claude/rules.json in {project} and none in {CONFIG_HOME}")

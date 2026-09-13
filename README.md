@@ -21,24 +21,16 @@ Linux and macOS.
 
 ## Commands
 
-Your rules, every repo, every session (`~/.claude/rules.json`):
+Three commands. Without `-repo` they act on your rules (`~/.claude/rules.json`: every repo,
+every session); with `-repo`, on this repo's (`<repo>/.claude/rules.json`).
 
 | Command | What it does |
 | :-- | :-- |
-| `/rules:add-rule "use they/them for my pronouns"` | One rule, in your words. Classified onto the mechanism that holds it: a fact injected every session, a reply rule injected every prompt, a reply check judged after every answer, or a code rule for any file you touch. Written, synced, proven, one row printed. |
-| `/rules:audit-rules` | Every rule at both scopes: id, kind, mechanism, on/off, self-test. Then the prose rules in CLAUDE.md that could move up, and the command that would move each. |
-| `/rules:enable-rule <id>` / `/rules:disable-rule <id>` | One rule on or off, by id or by its words. The entry stays in the file. |
+| `/rules:add-rule [-repo] "use they/them for my pronouns"` | One rule, in your words. Classified onto the mechanism that holds it: a fact injected every session, a reply rule injected every prompt, a reply check judged after every answer, or a code rule (refuse, deny, check after edit, gate arm). Written, enabled, proven, one row printed, existing violations counted. |
+| `/rules:audit-rules [-repo]` | Every rule at both scopes: id, kind, mechanism, on/off, self-test; then the prose rules in CLAUDE.md that could move up and the command that would move each. `-repo` in a repo with no config yet is the first run: audit, detect languages, one question round, write the bundle, enable, coverage table. |
+| `/rules:toggle-rule [-repo] [<id or words>] [on\|off]` | One rule off or on; always prints the new state. `-repo` with no id: this repo's whole config off or on for this machine (on = read the commands aloud, trust the file, self-test). |
 
-This repo's rules (`<repo>/.claude/rules.json`):
-
-| Command | What it does |
-| :-- | :-- |
-| `/rules:add-repo-rule "no panic outside main"` | One rule for this repo: refuse, deny, check, gate arm, or repo behaviour. Written, enabled, self-tested, probed, one row printed, existing violations counted. |
-| `/rules:audit-repo-rules` | With a config: list, self-test, prose that could move up. Without: the first run (audit, detect, one question round, write the bundle, enable, coverage table). `report-only` stops after the audit. |
-| `/rules:enable-repo-rules` | Read the config's commands aloud, trust the file's hash, self-test. Nothing runs before this. |
-| `/rules:disable-repo-rules` | Every hook a no-op for this repo on this machine. File untouched; your own rules still apply. |
-
-All eight are invoked by you; Claude never runs them on its own.
+All three are invoked by you; Claude never runs them on its own.
 
 ## Where a rule lands
 
@@ -90,7 +82,7 @@ Schema: `references/rules-json.md`. Per-language catalogs: `references/languages
 
 `rules.json` is code the repo runs on your machine: `post` and `gate` commands execute through
 `sh -c`. So a project config's commands run only after you have enabled that exact file
-(`/rules:enable-repo-rules` records its sha256 in `~/.claude/rules-trusted.json`). Until then the refuse
+(`/rules:toggle-rule -repo on` records its sha256 in `~/.claude/rules-trusted.json`). Until then the refuse
 rules (regexes) apply and the commands are skipped with a notice. Any edit to the file revokes
 trust. A user-scope config is yours and needs no trust step. Read a repo's `rules.json` as you
 would its Makefile before enabling it; `enable` prints the commands first. Placeholders
@@ -100,7 +92,7 @@ would its Makefile before enabling it; `enable` prints the commands first. Place
 
 ```
 python3 hooks/rules.py selftest       # every refuse rule fires on its selftest line; every tool exists; the gate is runnable; timeouts fit; trusted
-tests/verify.sh                       # black-box: 103 assertions, synthetic hook events through the real script, no model
+tests/verify.sh                       # black-box: 108 assertions, synthetic hook events through the real script, no model
 claude plugin eval . --scaffold --allow-tools Edit Write Read Glob   # live: Claude tries the forbidden edit and is refused
 ```
 
