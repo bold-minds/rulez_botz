@@ -29,10 +29,13 @@ user can keep it anyway; the table says what it is.
 
 ## Phrases
 
-**Problem** (why the current grade is what it is):
+**Problem** (why the rule does not hold today). Keyed to the current grade, with one
+exception: a rule nothing can check gets `nothing can check it` whatever its grade, because
+forgetting is not what stops it from rising.
 
 | Grade now | Problem |
 | :-- | :-- |
+| any, when Improvement is — | nothing can check it |
 | F, D | can be forgotten |
 | C, C- | reminded, not checked |
 | B, B+ | caught after the fact |
@@ -82,7 +85,7 @@ Replace `CLAUDE.md` with wherever the rule actually is (`memory`, `rules/go.md`)
 | no type errors in Go | F | can be forgotten | type-check after each edit | CLAUDE.md → rules.json + LSP plugin | B+ |
 | my pronouns are they/them | F | can be forgotten | check every reply | CLAUDE.md → rules.json | B |
 | data.csv stays LF | F | can be forgotten | check the file however it changes | CLAUDE.md → rules.json | B |
-| don't fill gaps with plausible detail | F | can be forgotten | delete it | CLAUDE.md → gone | — |
+| don't fill gaps with plausible detail | F | nothing can check it | delete it | CLAUDE.md → gone | — |
 | gofmt clean | B+ | caught after the fact | none | none | B+ |
 
 Rule in the user's own words, shortened, no section numbers. Same situation, same words,
