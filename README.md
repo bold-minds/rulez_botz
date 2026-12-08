@@ -56,7 +56,7 @@ classified: `references/classify.md`.
 ## Install
 
 ```
-claude plugin marketplace add /path/to/rulez      # or the git URL once pushed
+claude plugin marketplace add bold-minds/rulez_botz
 claude plugin install rulez@rulez
 ```
 
