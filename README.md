@@ -1,4 +1,4 @@
-# rules
+# rulez
 
 Rules about how code is written, held by the harness instead of by prose.
 
@@ -26,9 +26,9 @@ every session); with `-repo`, on this repo's (`<repo>/.claude/rules.json`).
 
 | Command | What it does |
 | :-- | :-- |
-| `/rules:add-rule [-repo] "use they/them for my pronouns"` | One rule, in your words. Classified onto the mechanism that holds it: a fact injected every session, a reply rule injected every prompt, a reply check judged after every answer, or a code rule (refuse, deny, check after edit, gate arm). Written, enabled, proven, one row printed, existing violations counted. |
-| `/rules:audit-rules [-repo] [apply]` | One table of every rule you're under: Rule, Grade (A+ to F, how reliably it holds today), Problem, Solution, Change, Improvement. With `apply`: asks once which rows to implement, writes them, deletes the ones nothing can check, one sync, one self-test, one live probe, the table again with the new grades. `-repo` in a repo with no config yet is the first run. |
-| `/rules:toggle-rule [-repo] [<id or words>] [on\|off]` | One rule off or on; always prints the new state. `-repo` with no id: this repo's whole config off or on for this machine (on = read the commands aloud, trust the file, self-test). |
+| `/rulez:add-rule [-repo] "use they/them for my pronouns"` | One rule, in your words. Classified onto the mechanism that holds it: a fact injected every session, a reply rule injected every prompt, a reply check judged after every answer, or a code rule (refuse, deny, check after edit, gate arm). Written, enabled, proven, one row printed, existing violations counted. |
+| `/rulez:audit-rules [-repo] [apply]` | One table of every rule you're under: Rule, Grade (A+ to F, how reliably it holds today), Problem, Solution, Change, Improvement. With `apply`: asks once which rows to implement, writes them, deletes the ones nothing can check, one sync, one self-test, one live probe, the table again with the new grades. `-repo` in a repo with no config yet is the first run. |
+| `/rulez:toggle-rule [-repo] [<id or words>] [on\|off]` | One rule off or on; always prints the new state. `-repo` with no id: this repo's whole config off or on for this machine (on = read the commands aloud, trust the file, self-test). |
 
 All three are invoked by you; Claude never runs them on its own.
 
@@ -56,8 +56,8 @@ classified: `references/classify.md`.
 ## Install
 
 ```
-claude plugin marketplace add /path/to/rules      # or the git URL once pushed
-claude plugin install rules@rules
+claude plugin marketplace add /path/to/rulez      # or the git URL once pushed
+claude plugin install rulez@rulez
 ```
 
 Every session then starts with one line: which config loaded, how many rules, enabled and
@@ -87,7 +87,7 @@ Schema: `references/rules-json.md`. Per-language catalogs: `references/languages
 
 `rules.json` is code the repo runs on your machine: `post` and `gate` commands execute through
 `sh -c`. So a project config's commands run only after you have enabled that exact file
-(`/rules:toggle-rule -repo on` records its sha256 in `~/.claude/rules-trusted.json`). Until then the refuse
+(`/rulez:toggle-rule -repo on` records its sha256 in `~/.claude/rules-trusted.json`). Until then the refuse
 rules (regexes) apply and the commands are skipped with a notice. Any edit to the file revokes
 trust. A user-scope config is yours and needs no trust step. Read a repo's `rules.json` as you
 would its Makefile before enabling it; `enable` prints the commands first. Placeholders

@@ -19,11 +19,11 @@ allowed-tools:
   - AskUserQuestion
 ---
 
-# /rules:add-rule [-repo] "<rule>"
+# /rulez:add-rule [-repo] "<rule>"
 
 Scope: without `-repo`, your file `~/.claude/rules.json` (or `$CLAUDE_CONFIG_DIR/rules.json`),
 created as `{}` if absent. With `-repo`, `<repo>/.claude/rules.json`; absent: say so and point
-to `/rules:audit-rules -repo`, which does the first run.
+to `/rulez:audit-rules -repo`, which does the first run.
 
 Read `${CLAUDE_PLUGIN_ROOT}/references/classify.md` first. Schema:
 `${CLAUDE_PLUGIN_ROOT}/references/rules-json.md`. Language catalogs:

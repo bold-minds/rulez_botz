@@ -24,7 +24,7 @@ allowed-tools:
   - AskUserQuestion
 ---
 
-# /rules:audit-rules [-repo]
+# /rulez:audit-rules [-repo]
 
 ## The audit (default, and `-repo` when a config exists)
 
@@ -76,7 +76,7 @@ Never apply a row the user did not choose. Never delete a sentence the table did
 
 ## The first run (`-repo`, no `.claude/rules.json` yet)
 
-Runs once per repo. After it, rules arrive one at a time through `/rules:add-rule -repo`;
+Runs once per repo. After it, rules arrive one at a time through `/rulez:add-rule -repo`;
 never run this again for a single rule. `report-only` stops after the audit table.
 
 Read `${CLAUDE_PLUGIN_ROOT}/references/ladder.md` first. Every rule gets a rung, and the

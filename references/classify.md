@@ -37,9 +37,9 @@ is still rung 11 (injected context), above CLAUDE.md, below a hook.
 
 ## Scope
 
-- `/rules:add-rule`: the user's own file, `~/.claude/rules.json`. Every repo, every session.
+- `/rulez:add-rule`: the user's own file, `~/.claude/rules.json`. Every repo, every session.
   Pronouns, reply style, fact discipline, "any Go file I ever touch".
-- `/rules:add-rule -repo`: `<repo>/.claude/rules.json`. This repo's language rules and gate.
+- `/rulez:add-rule -repo`: `<repo>/.claude/rules.json`. This repo's language rules and gate.
   A behaviour rule can live here too when it is about this repo ("call it the engine, not
   the renderer").
 
@@ -63,7 +63,7 @@ the calls three times out of three.
 ## Ids
 
 Every entry gets an `id`: a short slug from the rule's words (`they-them`, `no-panic`,
-`tldr`, `facts-checked`). `/rules:toggle-rule` takes the id; when
+`tldr`, `facts-checked`). `/rulez:toggle-rule` takes the id; when
 the user gives words instead, match against `rules.py list` and confirm the id you picked.
 
 ## What you cannot hold

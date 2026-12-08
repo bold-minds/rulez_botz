@@ -99,7 +99,7 @@ Replace `CLAUDE.md` with wherever the rule actually is (`memory`, `rules/go.md`)
 
 Rule in the user's own words, shortened, no section numbers. Same situation, same words,
 every row. Close with one line: N rules can improve, M are at their best, K to delete. No
-commands: the user moves a rule with `/rules:add-rule` and knows it.
+commands: the user moves a rule with `/rulez:add-rule` and knows it.
 
 "Nothing can check it" is a claim; make it honestly, in this order, before writing `delete it`:
 

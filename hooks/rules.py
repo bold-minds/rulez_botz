@@ -194,7 +194,7 @@ def has_commands(cfg):
 def untrusted_notice(cfg):
     return (f"rules: {cfg['_path']} declares commands but is not trusted on this machine, so its "
             f"post-edit checks and gate are skipped. Read the file, then run: "
-            f"python3 <plugin>/hooks/rules.py enable   (from the repo), or /rules:enable")
+            f"python3 <plugin>/hooks/rules.py enable   (from the repo), or /rulez:toggle-rule -repo on")
 
 
 def count_rules(cfg):

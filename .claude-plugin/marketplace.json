@@ -1,13 +1,13 @@
 {
-  "name": "rules",
+  "name": "rulez",
   "description": "Rules about how code is written, held by the harness: hooks, gates, deny rules, generated per repo and proven by a self-test.",
   "owner": {
     "name": "Bold Minds"
   },
   "plugins": [
     {
-      "name": "rules",
-      "description": "/rules:audit-repo, /rules:add-rule, /rules:enable, /rules:disable. One .claude/rules.json per repo drives hooks that refuse forbidden edits and commands, run the language's checks after each edit, and run the gate before Claude says done.",
+      "name": "rulez",
+      "description": "/rulez:add-rule, /rulez:audit-rules, /rulez:toggle-rule. One rules.json per user and per repo drives hooks that refuse forbidden edits and commands, run the language's checks after each edit, and run the gate before Claude says done.",
       "source": "./",
       "category": "productivity"
     }

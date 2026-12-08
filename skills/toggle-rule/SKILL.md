@@ -9,7 +9,7 @@ allowed-tools:
   - "Bash(python3 *)"
 ---
 
-# /rules:toggle-rule [-repo] [<id or words>] [on|off]
+# /rulez:toggle-rule [-repo] [<id or words>] [on|off]
 
 **With an id or words:** if the argument is not an id in
 `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/rules.py" list`, match it against the rules' words and

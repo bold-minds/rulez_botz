@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — 2026-12-08
+
+- Renamed `rulez`. The commands are `/rulez:add-rule`, `/rulez:audit-rules` and `/rulez:toggle-rule`;
+  install with `claude plugin install rulez@rulez`. The config files keep their names
+  (`rules.json`, `rules-trusted.json`), so existing configs load unchanged.
+
 ## 0.5.1 — 2026-09-12
 
 From the first real `/rules:audit-rules` run, on a production Go repo:

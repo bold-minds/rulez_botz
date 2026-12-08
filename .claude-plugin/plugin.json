@@ -1,7 +1,7 @@
 {
-  "name": "rules",
+  "name": "rulez",
   "version": "0.5.0",
-  "description": "Every rule Claude is under, held by the mechanism that actually holds it and graded A+ to F. /rules:add-rule [-repo], /rules:audit-rules [-repo], /rules:toggle-rule [-repo]. One rules.json per user and per repo drives refusals, permission ask/deny, judge-before-run, checks after edits, LSP diagnostics, watched files, subagent tool removal, a gate before done, and behaviour rules injected and checked every reply.",
+  "description": "Every rule Claude is under, held by the mechanism that actually holds it and graded A+ to F. /rulez:add-rule [-repo], /rulez:audit-rules [-repo], /rulez:toggle-rule [-repo]. One rules.json per user and per repo drives refusals, permission ask/deny, judge-before-run, checks after edits, LSP diagnostics, watched files, subagent tool removal, a gate before done, and behaviour rules injected and checked every reply.",
   "author": {
     "name": "Bold Minds"
   },
