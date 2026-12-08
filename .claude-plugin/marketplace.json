@@ -1,6 +1,6 @@
 {
   "name": "rulez",
-  "description": "Rules about how code is written, held by the harness: hooks, gates, deny rules, generated per repo and proven by a self-test.",
+  "description": "Every rule Claude is under, about code or about replies, held by the harness instead of by prose: hooks, gates, deny rules and reply checks, one config per user and per repo, proven by a self-test.",
   "owner": {
     "name": "Bold Minds"
   },

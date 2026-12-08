@@ -1,10 +1,18 @@
 # Changelog
 
-## Unreleased — 2026-12-08
+## 0.6.0 — 2026-12-08
 
-- Renamed `rulez`. The commands are `/rulez:add-rule`, `/rulez:audit-rules` and `/rulez:toggle-rule`;
+- Renamed `rulez`, in its own repository (`bold-minds/rulez_botz`) that is its own marketplace.
+  The commands are `/rulez:add-rule`, `/rulez:audit-rules` and `/rulez:toggle-rule`;
   install with `claude plugin install rulez@rulez`. The config files keep their names
   (`rules.json`, `rules-trusted.json`), so existing configs load unchanged.
+- `plugin.json` declares `network.hosts: []`: the hooks and skills reach no network host.
+- `tests/selftest/rules.json`: a sample config so `rules.py selftest` can run in CI, where no
+  user or repo config exists.
+- CI: `claude plugin validate --strict`, `tests/verify.sh` (142 assertions) and `selftest` run
+  on every push to `main` and every pull request.
+- README: names `/rulez:audit-rules -repo` where it said `audit-repo`, and states what the
+  `watch` entry catches.
 
 ## 0.5.1 — 2026-09-12
 

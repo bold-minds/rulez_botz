@@ -1,6 +1,9 @@
 # rulez
 
-Rules about how code is written, held by the harness instead of by prose.
+Every rule Claude is under, about code or about replies, held by the harness instead of by prose.
+
+The proof is `tests/verify.sh`: 142 black-box assertions that send synthetic hook events
+through the real script, with no model in the loop. See [Prove it](#prove-it).
 
 Claude Code reads `CLAUDE.md`; it does not obey it. The docs say so: "context, not enforced
 configuration". This plugin puts each rule on the rung of the ladder where the client, not the
@@ -8,12 +11,12 @@ model, holds it:
 
 | Rung | Mechanism | This plugin |
 | :-- | :-- | :-- |
-| 1 | `permissions.deny` | written by `audit-repo` for rules that must hold with the plugin off |
+| 1 | `permissions.deny` | written by `/rulez:audit-rules -repo` (its first run in a repo) for rules that must hold with the plugin off |
 | 2 | `PreToolUse` hook | `pre-edit` refuses forbidden added lines and forbidden new paths per language; `pre-bash` refuses forbidden commands |
 | 3 | `Stop` / `TaskCompleted` hook | `gate` runs the repo's gate before Claude may stop or close a task, once per change to the tree; red blocks and says why |
 | 4 | `PostToolUse` hook | `post-edit` runs the language's formatter / vet / lint on the touched file and attaches what failed |
-| 5 | LSP plugin | `audit-repo` installs the official code-intelligence plugin per language |
-| 10 | `.claude/rules/<lang>.md` with `paths:` | `audit-repo` writes the rules no regex can hold, scoped so they cost nothing otherwise |
+| 5 | LSP plugin | the same first run installs the official code-intelligence plugin per language |
+| 10 | `.claude/rules/<lang>.md` with `paths:` | the same first run writes the rules no regex can hold, scoped so they cost nothing otherwise |
 
 One config file drives all of it. The hooks are generic; the config says what each language
 forbids, checks, and gates. Full ladder and the docs it rests on: `references/ladder.md`.
@@ -97,12 +100,16 @@ would its Makefile before enabling it; `enable` prints the commands first. Place
 
 ```
 python3 hooks/rules.py selftest       # every refuse rule fires on its selftest line; every tool exists; the gate is runnable; timeouts fit; trusted
-tests/verify.sh                       # black-box: 130 assertions, synthetic hook events through the real script, no model
+tests/verify.sh                       # black-box: 142 assertions, synthetic hook events through the real script, no model
 claude plugin eval . --scaffold --allow-tools Edit Write Read Glob   # live: Claude tries the forbidden edit and is refused
 ```
 
-Mutants killed by `tests/verify.sh`, one line each, listed in the CHANGELOG: 34/34. A crash
-in the script is a killed mutant too: every failure fails closed.
+`selftest` checks the config in effect (the repo's, else yours) and fails when there is none.
+CI runs it against `tests/selftest/rules.json` with `CLAUDE_CONFIG_DIR=tests/selftest`.
+
+Mutants killed by `tests/verify.sh`, one line each, listed in the CHANGELOG: 34/34 as of
+0.5.0 (`RULES_PY=<mutant> tests/verify.sh`; no mutation script ships). A crash in the script is a
+killed mutant too: every failure fails closed.
 
 `claude plugin eval` runs each case in a sandbox with only the plugin loaded; the case's own
 scaffold writes the `rules.json` it tests against. It proves the plugin's hooks fire in a live
@@ -112,7 +119,8 @@ runs and arms they came from.
 ## What it does not do
 
 - Undo a write. `PostToolUse` cannot; the edit stands and Claude is told what failed.
-- Catch a file rewritten by a Bash command. Add a `FileChanged` hook for named files if you need that.
+- Catch a file rewritten by a Bash command, unless the file is listed under `watch`; then its
+  check runs and a failure is reported at the next stop.
 - Invent a gate or a threshold. The repo's gate is the gate; its thresholds are the repo's.
 - Turn judgment into regex. Rules that need judgment stay prose and the coverage table says so.
 - Refuse what a regex on one line cannot see. "No comments" with the catalog pattern catches `//`
