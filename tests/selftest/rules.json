@@ -1,0 +1,16 @@
+{
+  "bash": {
+    "refuse": [
+      { "pattern": "\\bsed\\s+(-[a-zA-Z]*i|--in-place)", "reason": "No in-place edits; use the Edit tool.", "selftest": "sed -i s/a/b/ f" }
+    ]
+  },
+  "languages": {
+    "go": {
+      "paths": ["**/*.go"],
+      "refuse": [
+        { "pattern": "(^|\\s)//|/\\*", "unless": "^\\s*//go:", "reason": "No comments in Go.", "selftest": "x := 1 // why", "selftestAllowed": "//go:embed f" }
+      ],
+      "post": [{ "run": "gofmt -l {file}", "failOnOutput": true, "timeout": 30 }]
+    }
+  }
+}
